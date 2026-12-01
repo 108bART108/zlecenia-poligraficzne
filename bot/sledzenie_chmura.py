@@ -15,7 +15,8 @@ Zmienne środowiskowe (sekrety GitHub):
   FIREBASE_SA   — cała zawartość pliku klucza konta usługi Firebase (JSON)
   NTFY_TOPIC    — nazwa tematu w aplikacji ntfy
   DHL_API_KEY   — opcjonalnie, darmowy klucz z developer.dhl.com
-  GLS_API_KEY   — opcjonalnie, darmowy klucz Track&Trace GLS
+  GLS_API_KEY   — opcjonalnie, klucz Track&Trace GLS (rejestracja tylko w DE)
+  SHIP24_API_KEY — klucz Ship24 (plan per-shipment): GLS, DPD, Poczta Polska, UPS, FedEx i inni
   SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, MAIL_FROM — wysyłka maili do klientów
   FIREBASE_SA_PANEL — klucz konta usługi Panelu wycen (numer listu wpisany przez drukarnię)
 
@@ -46,6 +47,9 @@ def rozpoznaj_przewoznika(kurier, wpis):
         ("dhl", ["dhl"]),
         ("dpd", ["dpd"]),
         ("gls", ["gls"]),
+        ("poczta", ["poczta", "pocztex", "envelo"]),
+        ("ups", ["ups"]),
+        ("fedex", ["fedex", "fed ex"]),
     ]:
         if any(w in t for w in wzorce):
             return klucz
@@ -186,7 +190,46 @@ def gls(nr):
     return klasyfikuj_tekst(opis), opis
 
 
-PRZEWOZNICY = {"inpost": inpost, "dhl": dhl, "dpd": dpd, "gls": gls}
+SHIP24_MAPA = {"in_transit": "ODEBRANA", "out_for_delivery": "W_DORECZENIU",
+               "available_for_pickup": "W_DORECZENIU", "delivered": "DORECZONA",
+               "failed_attempt": "PROBLEM", "exception": "PROBLEM"}
+
+
+def ship24(nr):
+    """Ship24 — jeden pośrednik dla wielu kurierów. Plan per-shipment: każdy numer liczy się raz,
+    a ponowne zapytanie z tym samym numerem zwraca wyniki istniejącego trackera."""
+    klucz = os.environ["SHIP24_API_KEY"]
+    r = requests.post("https://api.ship24.com/public/v1/trackers/track",
+                      json={"trackingNumber": nr},
+                      headers={"Authorization": f"Bearer {klucz}", "Content-Type": "application/json; charset=utf-8"},
+                      timeout=30)
+    if r.status_code in (401, 403):
+        return None, "Ship24: klucz API nieprawidłowy"
+    if r.status_code == 402 or r.status_code == 429:
+        return None, "Ship24: wyczerpany limit planu"
+    r.raise_for_status()
+    t = ((r.json().get("data") or {}).get("trackings") or [{}])[0]
+    milestone = ((t.get("shipment") or {}).get("statusMilestone") or "pending")
+    ev = t.get("events") or []
+    ev = sorted(ev, key=lambda e: e.get("occurrenceDatetime") or e.get("datetime") or "", reverse=True)
+    opis = (ev[0].get("status") if ev else "") or milestone
+    if milestone == "available_for_pickup":
+        opis = "available_for_pickup: " + opis
+    return SHIP24_MAPA.get(milestone), opis
+
+
+def przez_ship24_lub(funkcja):
+    return lambda nr: ship24(nr) if os.environ.get("SHIP24_API_KEY") else funkcja(nr)
+
+
+def bez_api(nazwa):
+    return lambda nr: (None, f"{nazwa}: śledzenie wymaga klucza Ship24 (sekret SHIP24_API_KEY)")
+
+
+PRZEWOZNICY = {"inpost": inpost, "dhl": dhl,
+               "dpd": przez_ship24_lub(dpd), "gls": przez_ship24_lub(gls),
+               "poczta": przez_ship24_lub(bez_api("Poczta Polska")),
+               "ups": przez_ship24_lub(bez_api("UPS")), "fedex": przez_ship24_lub(bez_api("FedEx"))}
 
 # ------------------------------------------------------------ logika etapów
 
@@ -228,13 +271,26 @@ def powiadom(tytul, tresc, link=""):
         print("  ! ntfy:", e)
 
 
+def zglos(o, w, zdarzenie, przew, nr, opis, wpis_txt):
+    """Powiadomienie dla Ciebie + (jeśli włączone) mail do klienta."""
+    tytul = f"{OPIS[zdarzenie]} — {o.get('tytul') or 'zlecenie'}"
+    tresc = (f"{o.get('klient') or ''}\n{(przew or 'kurier').upper()} {nr or ''}\nStatus: {opis}").strip()
+    link = wpis_txt if wpis_txt.lower().startswith("http") else ""
+    powiadom(tytul, tresc, link)
+    if zdarzenie in ETAPY and o.get("mailKlientWysylka") and (o.get("emailKlienta") or "").strip():
+        if zdarzenie not in w.get("maile", []):
+            if mail_do_klienta(o, przew or "reczny", zdarzenie, opis):
+                w.setdefault("maile", []).append(zdarzenie)
+
+
 def przetworz(orders, sledzenie, sprawdz=None):
     """Główna pętla na danych (bez Firestore — łatwa do testów). Zwraca liczbę zmian."""
     sprawdz = sprawdz or (lambda przew, nr: PRZEWOZNICY[przew](nr))
     zmiany = 0
     for o in orders:
         wpis_txt = (o.get("listPrzewozowy") or "").strip()
-        if o.get("zamkniete") or not wpis_txt:
+        reczny = o.get("etapReczny") if o.get("etapReczny") in ETAPY else None
+        if o.get("zamkniete") or not (wpis_txt or reczny):
             continue
         nr = wyciagnij_numer(wpis_txt)
         przew = rozpoznaj_przewoznika(o.get("kurier", ""), wpis_txt)
@@ -243,10 +299,19 @@ def przetworz(orders, sledzenie, sprawdz=None):
             w = {"numer": nr, "przewoznik": przew}
         w["przewoznik"] = przew
         sledzenie[o["id"]] = w
-        if w.get("etap") == "DORECZONA":
+        # Etap ustawiony ręcznie w tabeli — ma pierwszeństwo, jeśli jest dalej niż odczyt automatyczny.
+        if reczny and (w.get("etap") not in ETAPY or ETAPY.index(reczny) > ETAPY.index(w["etap"])):
+            w["blad"] = False
+            zdarzenie = aktualizuj(w, reczny, "ustawione ręcznie")
+            zmiany += 1
+            print(f"  {o['id']} [ręcznie]: {reczny}")
+            if zdarzenie:
+                zglos(o, w, zdarzenie, przew, nr, "ustawione ręcznie", wpis_txt)
+            continue
+        if w.get("etap") == "DORECZONA" or not wpis_txt:
             continue
         if not nr or not przew:
-            w["status"] = "nie rozpoznano przewoźnika lub numeru" if nr else "nie rozpoznano numeru"
+            w["status"] = "nie rozpoznano przewoźnika — ustaw etap ręcznie" if nr else "nie rozpoznano numeru"
             w["sprawdzono"] = teraz()
             zmiany += 1
             continue
@@ -259,24 +324,18 @@ def przetworz(orders, sledzenie, sprawdz=None):
             w["sprawdzono"] = teraz()
             zmiany += 1
             continue
-        w["blad"] = nowy is None and str(opis).startswith(("GLS:", "DHL:", "DPD: nie"))
+        w["blad"] = nowy is None and str(opis).startswith(("GLS:", "DHL:", "DPD: nie", "Ship24:", "Poczta", "UPS:", "FedEx:"))
         zdarzenie = aktualizuj(w, nowy, opis)
         zmiany += 1
         print(f"  {o['id']} [{przew}]: {w.get('etap') or 'oczekuje'}")
         if zdarzenie:
-            tytul = f"{OPIS[zdarzenie]} — {o.get('tytul') or 'zlecenie'}"
-            tresc = (f"{o.get('klient') or ''}\n{przew.upper()} {nr}\nStatus przewoźnika: {opis}").strip()
-            link = wpis_txt if wpis_txt.lower().startswith("http") else ""
-            powiadom(tytul, tresc, link)
-            if zdarzenie in ETAPY and o.get("mailKlientWysylka") and (o.get("emailKlienta") or "").strip():
-                if zdarzenie not in w.get("maile", []):
-                    if mail_do_klienta(o, przew, zdarzenie, opis):
-                        w.setdefault("maile", []).append(zdarzenie)
+            zglos(o, w, zdarzenie, przew, nr, opis, wpis_txt)
     return zmiany
 
 # ------------------------------------------------------------ maile do klientów
 
-NAZWY_KURIEROW = {"inpost": "InPost", "dhl": "DHL", "dpd": "DPD", "gls": "GLS"}
+NAZWY_KURIEROW = {"inpost": "InPost", "dhl": "DHL", "dpd": "DPD", "gls": "GLS", "poczta": "Poczta Polska",
+                  "ups": "UPS", "fedex": "FedEx", "reczny": "kurierska"}
 PODPIS = ("Pozdrawiam serdecznie\nBartosz Zając\nIB Projekt Printing\n"
           "tel. 792 331 442 · bz@ibprojekt.eu")
 
@@ -287,7 +346,7 @@ def tresc_maila(o, przew, etap, status):
     if etap == "ODEBRANA":
         temat = f"„{t}” — przesyłka jest w drodze"
         txt = f"Dzień dobry,\n\nuprzejmie informuję, że Państwa zamówienie „{t}” zostało przekazane firmie kurierskiej {k} i jest w drodze."
-    elif etap == "W_DORECZENIU" and status == "ready_to_pickup":
+    elif etap == "W_DORECZENIU" and str(status).startswith(("ready_to_pickup", "available_for_pickup")):
         temat = f"„{t}” — przesyłka czeka na odbiór"
         txt = f"Dzień dobry,\n\nzamówienie „{t}” czeka na odbiór w wybranym punkcie {k}. Kod odbioru przyjdzie od {k} SMS-em lub e-mailem."
     elif etap == "W_DORECZENIU":
@@ -380,18 +439,18 @@ def synchronizuj_panel(db, panel, uid_ref):
 def main():
     import firebase_admin
     from firebase_admin import credentials, firestore
-    sa = os.environ.get("FIREBASE_SA")
+    # Od 12.2026 tabela zleceń i panel wycen to JEDNA baza (projekt panelu).
+    # Gdy jest klucz panelu, pracujemy wyłącznie na nim; stary projekt
+    # (FIREBASE_SA) zostaje tylko jako kopia zapasowa i nie jest już czytany.
+    sa = os.environ.get("FIREBASE_SA_PANEL") or os.environ.get("FIREBASE_SA")
     if not sa:
-        sys.exit("Brak sekretu FIREBASE_SA")
+        sys.exit("Brak sekretu FIREBASE_SA_PANEL (ani FIREBASE_SA)")
     firebase_admin.initialize_app(credentials.Certificate(json.loads(sa)))
     db = firestore.client()
     if len(sys.argv) > 1 and sys.argv[1] == "test":
         powiadom("Test — IB Projekt Printing", "Bot śledzenia przesyłek działa w chmurze.")
         return
-    panel = None
-    if os.environ.get("FIREBASE_SA_PANEL"):
-        papp = firebase_admin.initialize_app(credentials.Certificate(json.loads(os.environ["FIREBASE_SA_PANEL"])), name="panel")
-        panel = firestore.client(app=papp)
+    panel = db if os.environ.get("FIREBASE_SA_PANEL") else None
     for u in db.collection("users").list_documents():
         if panel is not None and u.collection("app").document("state").get().exists:
             try:

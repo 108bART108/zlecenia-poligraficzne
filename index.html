@@ -537,12 +537,15 @@ let lastReminderIds = [];
 // ====== KONFIGURACJA FIREBASE ======
 // Wklej tu config ze swojego projektu Firebase (Ustawienia projektu -> Twoje aplikacje -> SDK setup and configuration)
 const firebaseConfig = {
-  apiKey: "AIzaSyDbtM1iwelqACMHA0F3oz70AQfwkNrxdfs",
-  authDomain: "zlecenia-poligraficzne.firebaseapp.com",
-  projectId: "zlecenia-poligraficzne",
-  storageBucket: "zlecenia-poligraficzne.firebasestorage.app",
-  messagingSenderId: "866100448863",
-  appId: "1:866100448863:web:a0f774adcfa9d6ae1cd5ea"
+  // Od 12.2026 tabela zleceń korzysta z tej samej bazy co panel wycen
+  // (jeden projekt, jedno logowanie). Stary projekt "zlecenia-poligraficzne"
+  // zostaje nietknięty jako kopia zapasowa.
+  apiKey: "AIzaSyDF6gwFOxOL4MR3YE9VH04pY0w35yBEp-c",
+  authDomain: "panel-wycen-ibprojekt.firebaseapp.com",
+  projectId: "panel-wycen-ibprojekt",
+  storageBucket: "panel-wycen-ibprojekt.firebasestorage.app",
+  messagingSenderId: "547895456416",
+  appId: "1:547895456416:web:b05f10b323ebd3f53e0fc5"
 };
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();

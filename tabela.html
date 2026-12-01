@@ -464,6 +464,16 @@
           <input type="text" id="f-listPrzewozowy" placeholder="np. numer paczki lub link tracking">
         </div>
 
+        <div>
+          <label>Etap wysyłki — ręcznie</label>
+          <select id="f-etapReczny">
+            <option value="">automatycznie (bot śledzi kuriera)</option>
+            <option value="ODEBRANA">📦 nadana / odebrana z drukarni</option>
+            <option value="W_DORECZENIU">🚚 w doręczeniu / czeka w punkcie</option>
+            <option value="DORECZONA">✅ doręczona</option>
+          </select>
+        </div>
+
         <div class="full check-row">
           <input type="checkbox" id="f-mailKlientWysylka" checked>
           <label for="f-mailKlientWysylka">Informuj klienta mailem o wysyłce (nadana / w doręczeniu / doręczona — bez numeru listu)</label>
@@ -574,12 +584,15 @@ let lastReminderIds = [];
 // ====== KONFIGURACJA FIREBASE ======
 // Wklej tu config ze swojego projektu Firebase (Ustawienia projektu -> Twoje aplikacje -> SDK setup and configuration)
 const firebaseConfig = {
-  apiKey: "AIzaSyDbtM1iwelqACMHA0F3oz70AQfwkNrxdfs",
-  authDomain: "zlecenia-poligraficzne.firebaseapp.com",
-  projectId: "zlecenia-poligraficzne",
-  storageBucket: "zlecenia-poligraficzne.firebasestorage.app",
-  messagingSenderId: "866100448863",
-  appId: "1:866100448863:web:a0f774adcfa9d6ae1cd5ea"
+  // Od 12.2026 tabela zleceń korzysta z tej samej bazy co panel wycen
+  // (jeden projekt, jedno logowanie). Stary projekt "zlecenia-poligraficzne"
+  // zostaje nietknięty jako kopia zapasowa.
+  apiKey: "AIzaSyDF6gwFOxOL4MR3YE9VH04pY0w35yBEp-c",
+  authDomain: "panel-wycen-ibprojekt.firebaseapp.com",
+  projectId: "panel-wycen-ibprojekt",
+  storageBucket: "panel-wycen-ibprojekt.firebasestorage.app",
+  messagingSenderId: "547895456416",
+  appId: "1:547895456416:web:b05f10b323ebd3f53e0fc5"
 };
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
@@ -886,7 +899,7 @@ function esc(s){
 }
 function trackBadge(o){
   const w = sledzenie[o.id];
-  if(!o.listPrzewozowy || !w) return '';
+  if(!(o.listPrzewozowy || o.etapReczny) || !w) return '';
   const E = { ODEBRANA:['📦','odebrana'], W_DORECZENIU:['🚚','w doręczeniu'], DORECZONA:['✅','doręczona'] };
   const e = w.problem ? ['⚠️','problem'] : (E[w.etap] || (w.blad ? ['❔','brak odczytu'] : ['⏳','czeka na nadanie'])) ;
   const tip = (w.status ? 'Status przewoźnika: ' + w.status : '') + (w.sprawdzono ? ' · sprawdzono ' + w.sprawdzono : '');
@@ -1451,6 +1464,7 @@ function openModal(id){
     document.getElementById('f-wystawFakture').checked = !!o.wystawFakture;
     document.getElementById('f-zaplacona').checked = !!o.zaplacona;
     document.getElementById('f-mailKlientWysylka').checked = !!o.mailKlientWysylka;
+    document.getElementById('f-etapReczny').value = o.etapReczny || '';
     document.getElementById('f-zamkniete').checked = !!o.zamkniete;
     document.getElementById('f-przedplata').checked = !!o.przedplata;
     document.getElementById('f-numerProformy').value = o.numerProformy||'';
@@ -1497,6 +1511,7 @@ document.getElementById('orderForm').addEventListener('submit', function(e){
     wystawFakture: document.getElementById('f-wystawFakture').checked,
     zaplacona: document.getElementById('f-zaplacona').checked,
     mailKlientWysylka: document.getElementById('f-mailKlientWysylka').checked,
+    etapReczny: document.getElementById('f-etapReczny').value,
     zamkniete: document.getElementById('f-zamkniete').checked,
     przedplata: document.getElementById('f-przedplata').checked,
     numerProformy: document.getElementById('f-numerProformy').value.trim(),
