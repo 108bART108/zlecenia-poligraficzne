@@ -1,0 +1,30 @@
+name: Migracja do wspólnej bazy
+
+on:
+  workflow_dispatch:
+    inputs:
+      tryb:
+        description: "sprawdz (podgląd) / kopiuj / nadpisz"
+        required: true
+        default: "sprawdz"
+      email_panel:
+        description: "Opcjonalnie: e-mail konta w panelu wycen, jeśli inny niż w tabeli zleceń"
+        required: false
+        default: ""
+
+jobs:
+  migracja:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install firebase-admin
+      - run: python bot/migracja.py
+        env:
+          TRYB: ${{ github.event.inputs.tryb }}
+          EMAIL_PANEL: ${{ github.event.inputs.email_panel }}
+          FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+          FIREBASE_SA_PANEL: ${{ secrets.FIREBASE_SA_PANEL }}
