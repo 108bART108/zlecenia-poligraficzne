@@ -1114,6 +1114,9 @@ async function odpowiedzDrukarni(decyzja){
   if(decyzja==='akceptuje' && !confirm('Zaakceptować proof? Drukarnia dostanie maila, że może drukować.')) return;
   try{
     const d = await plikiFetch('/admin/odpowiedz', { zid:o.id, tekst, decyzja, drukarnia:o.emailDrukarni||'' });
+    await zdarzenieDrukarni(o, decyzja==='akceptuje' ? { typ:'akceptacja', tytul:'Proof zaakceptowany — można drukować', tekst }
+      : decyzja==='poprawki' ? { typ:'poprawki', tytul:'Uwagi do proofa — prosimy o poprawki', tekst }
+      : { typ:'wiadomosc', tytul:'Nowa wiadomość od IB Projekt Printing', tekst });
     rysujPliki(d); odswiezStanPlikow();
     alertLekki(d.mailOdpowiedz && d.mailOdpowiedz.ok ? 'Wysłano do drukarni' : 'Zapisano, ale mail nie wyszedł');
     if(d.mailOdpowiedz && !d.mailOdpowiedz.ok) alert('Zapisano w zleceniu, ale mail do drukarni nie wyszedł:\n' + (d.mailOdpowiedz.blad||''));
@@ -1147,6 +1150,14 @@ async function utworzLinkPlikow(odnow){
     rysujPliki(d); odswiezStanPlikow();
   }catch(e){ alert('Nie udało się utworzyć linku: ' + e.message); }
 }
+// komunikat w panelu wycen drukarni (tylko zlecenia utworzone z panelu — mają zapytanieId)
+async function zdarzenieDrukarni(o, zd){
+  if(!o.zapytanieId || !o.emailDrukarni) return;
+  try{
+    await db.collection('zapytania').doc(o.zapytanieId).collection('powiadomienia').doc(String(o.emailDrukarni).trim().toLowerCase())
+      .set({ zdarzenia: firebase.firestore.FieldValue.arrayUnion({ ...zd, kiedy: Date.now() }) }, { merge:true });
+  }catch(e){ console.warn('Komunikat w panelu drukarni nie zapisany:', e); }
+}
 async function zatwierdzPliki(cofnij){
   const o = orders.find(x=>x.id===plikiZid); if(!o) return;
   if(!cofnij && !confirm('Zatwierdzić pliki i przekazać je drukarni ' + (o.drukarnia||o.emailDrukarni||'') + '?'
@@ -1155,6 +1166,10 @@ async function zatwierdzPliki(cofnij){
     const d = await plikiFetch('/admin/zatwierdz', { zid:o.id, drukarnia:o.emailDrukarni||'', cofnij:!!cofnij });
     o.statusPlikow = cofnij ? 'otrzymane' : 'wysłane_do_drukarni';
     save(); rysujPliki(d); odswiezStanPlikow();
+    if(!cofnij){
+      await zdarzenieDrukarni(o, { typ:'pliki', tytul: 'Pliki do druku są gotowe do pobrania',
+        tekst: (d.pliki||[]).map(f=>f.nazwa).join(', ') + ' — pobierzesz je niżej, w sekcji „Pliki do druku, proofy i uwagi”.' });
+    }
     if(!cofnij && d.mailDrukarni && !d.mailDrukarni.ok) alert('Pliki przekazane, ale mail do drukarni nie wyszedł:\n' + (d.mailDrukarni.blad||''));
   }catch(e){ alert('Nie udało się: ' + e.message); }
 }
