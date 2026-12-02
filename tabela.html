@@ -264,6 +264,12 @@
   .pl-nowy{background:#fff4d6;font-family:var(--font-mono);font-size:10px;padding:1px 5px;border-radius:3px;margin-left:6px}
   .pl-box{border:1px solid var(--line);background:#fff;border-radius:4px;padding:12px 14px;margin:12px 0}
   .pl-info{font-size:12px;color:var(--ink-soft)}.pl-ok{color:#2e6b2e}
+  .pl-msg{border:1px solid var(--line);border-left:4px solid #8a7a3a;background:#fff;padding:8px 12px;margin:8px 0;font-size:14px}
+  .pl-msg.ib{border-left-color:#1f2d3d}.pl-msg .tx{white-space:pre-wrap;margin:4px 0}
+  .pl-tag{display:inline-block;font-family:var(--font-mono);font-size:10px;padding:1px 6px;border-radius:3px;margin-left:6px;color:#fff}
+  .pl-tag.ok{background:#2e6b2e}.pl-tag.zle{background:#991a15}.pl-tag.czeka{background:#8a7a3a}
+  .pl-odp textarea{width:100%;min-height:70px;font:inherit;font-size:14px;padding:8px;border:1px solid var(--line);border-radius:4px;box-sizing:border-box}
+  .pl-odp .przyciski{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
   .icon-btn.pl-ma{background:#fff4d6}
   .btn-cancel{background:transparent;color:var(--ink-soft);padding:10px 16px;font-size:14px;border:1px solid var(--line);border-radius:3px;margin-right:8px;}
 
@@ -881,6 +887,11 @@ function buildReminders(){
       items.push({id:`pliki-${o.id}-${sp.pliki}`, level:'red', tag:'Pliki', actionPliki:o.id,
         text:`Klient wgrał ${sp.nowe === 1 ? 'nowy plik' : sp.nowe + ' nowe pliki'} — sprawdź i przekaż drukarni — <b>${esc(o.tytul)}</b> (${esc(o.klient)})`});
     }
+    // drukarnia przysłała proof albo uwagi
+    if(sp && sp.odDrukarni && !o.zamkniete){
+      items.push({id:`druk-${o.id}-${sp.wiadomosci||0}`, level:'red', tag:'Drukarnia', actionPliki:o.id,
+        text:`${sp.proofStatus === 'czeka' ? 'Drukarnia przesłała proof do akceptacji' : 'Nowa wiadomość od drukarni'} — <b>${esc(o.tytul)}</b> (${esc(o.drukarnia||'')})`});
+    }
     // termin płatności
     const dT = daysDiff(o.terminPlatnosci);
     if(o.terminPlatnosci && !o.zaplacona && !isPrepaid(o)){
@@ -911,7 +922,7 @@ function buildReminders(){
       <span class="tag">${i.tag}</span>
       <span>${i.text}</span>
       ${i.actionUrl ? `<a class="reminder-action" href="${esc(i.actionUrl)}">${esc(i.actionLabel||'Otwórz')}</a>` : ''}
-      ${i.actionPliki ? `<a class="reminder-action" href="#" onclick="otworzPliki('${i.actionPliki}');return false;">Sprawdź pliki</a>` : ''}
+      ${i.actionPliki ? `<a class="reminder-action" href="#" onclick="otworzPliki('${i.actionPliki}');return false;">${i.tag === 'Drukarnia' ? 'Otwórz' : 'Sprawdź pliki'}</a>` : ''}
       <button type="button" class="reminder-close" title="Zamknij to powiadomienie (do jutra)" onclick="dismissReminder('${i.id}')">✕</button>
     </div>`).join('');
 }
@@ -962,8 +973,9 @@ async function odswiezStanPlikow(){
 function przyciskPlikow(o){
   const sp = plikiStan[o.id];
   const tytul = !sp ? 'Pliki do druku: utwórz link dla klienta'
+    : sp.odDrukarni ? 'Drukarnia przysłała proof lub uwagi — otwórz'
     : sp.nowe ? `Nowe pliki od klienta (${sp.nowe}) — sprawdź` : (sp.zatwierdzono ? `Pliki przekazane drukarni (${sp.pliki})` : `Pliki do druku (${sp.pliki})`);
-  return `<button class="icon-btn${sp && sp.nowe ? ' pl-ma' : ''}" title="${esc(tytul)}" onclick="otworzPliki('${o.id}')">📁</button>`;
+  return `<button class="icon-btn${sp && (sp.nowe || sp.odDrukarni) ? ' pl-ma' : ''}" title="${esc(tytul)}" onclick="otworzPliki('${o.id}')">📁</button>`;
 }
 let plikiZid = null;
 function zamknijPliki(){ document.getElementById('plikiOverlay').classList.remove('open'); plikiZid = null; }
@@ -973,7 +985,10 @@ async function otworzPliki(zid){
   document.getElementById('plikiTytul').textContent = 'Pliki do druku — ' + (o ? o.tytul : '');
   document.getElementById('plikiTresc').innerHTML = 'Ładowanie…';
   document.getElementById('plikiOverlay').classList.add('open');
-  try{ rysujPliki(await plikiFetch('/admin/pliki?zid=' + encodeURIComponent(zid))); }
+  try{
+    rysujPliki(await plikiFetch('/admin/pliki?zid=' + encodeURIComponent(zid) + '&przeczytane=1'));
+    if(plikiStan[zid] && plikiStan[zid].odDrukarni) odswiezStanPlikow();
+  }
   catch(e){ document.getElementById('plikiTresc').innerHTML = `<p class="pl-info">Nie udało się połączyć z serwerem plików: ${esc(e.message)}</p>`; }
 }
 function mb(b){ return (b/1048576).toFixed(1).replace('.',',') + ' MB'; }
@@ -1024,7 +1039,44 @@ function rysujPliki(d){
           ${o.emailDrukarni ? '' : '<p class="pl-info" style="color:var(--red)">Uzupełnij w zleceniu e-mail drukarni — bez niego mail nie wyjdzie, a panel nie rozpozna, której drukarni pokazać pliki.</p>'}
           <button class="btn-primary" type="button" onclick="zatwierdzPliki(false)">✓ Zatwierdź pliki i przekaż drukarni</button>`
         : '<p class="pl-info">Przekazanie drukarni będzie możliwe, gdy pojawią się pliki.</p>'}
+    </div>
+    ${d.zatwierdzono || (d.wiadomosci||[]).length ? sekcjaProofow(o, d) : ''}`;
+}
+function sekcjaProofow(o, d){
+  const url = Object.fromEntries((d.proofy||[]).map(f=>[f.nazwa, f.url]));
+  const status = {czeka:['czeka','Proof czeka na Twoją akceptację'], poprawki:['zle','Odesłano uwagi — czekasz na poprawiony proof'], zaakceptowany:['ok','Proof zaakceptowany — drukarnia może drukować']}[d.proofStatus];
+  const m = d.mailOdpowiedz;
+  return `<label>Proofy i uwagi drukarni ${status ? `<span class="pl-tag ${status[0]}">${esc(status[1])}</span>` : ''}</label>
+    ${(d.wiadomosci||[]).length ? d.wiadomosci.map(w=>`<div class="pl-msg${w.od==='ib'?' ib':''}">
+        <div class="pl-info"><b>${w.od==='ib' ? 'Ty' : 'Drukarnia'}</b> · ${new Date(w.kiedy).toLocaleString('pl-PL')}
+          ${w.decyzja==='akceptuje' ? '<span class="pl-tag ok">AKCEPTACJA</span>' : w.decyzja==='poprawki' ? '<span class="pl-tag zle">POPRAWKI</span>' : ''}</div>
+        ${w.tekst ? `<div class="tx">${esc(w.tekst)}</div>` : ''}
+        ${(w.pliki||[]).map(n=> url[n] ? `📎 <a href="${esc(url[n])}">${esc(n)}</a> ` : `📎 ${esc(n)} (usunięty) `).join('')}
+      </div>`).join('')
+      : '<p class="pl-info">Drukarnia nie przysłała jeszcze proofa ani uwag. Zobaczy je i odpowie w panelu wycen albo pod swoim linkiem.</p>'}
+    <div class="pl-box pl-odp">
+      <textarea id="plOdp" placeholder="Wiadomość do drukarni — np. uwagi do proofa albo pytanie o termin"></textarea>
+      <div class="przyciski">
+        <button class="btn-primary" type="button" onclick="odpowiedzDrukarni('akceptuje')">✓ Akceptuję proof</button>
+        <button class="btn-primary" type="button" style="background:#991a15;border-color:#991a15" onclick="odpowiedzDrukarni('poprawki')">Odeślij uwagi do poprawy</button>
+        <button type="button" class="btn-cancel" onclick="odpowiedzDrukarni(null)">Wyślij wiadomość</button>
+      </div>
+      <div class="pl-info" style="margin-top:6px">Drukarnia dostanie maila z Twoją wiadomością i linkiem do zlecenia${o.emailDrukarni ? ` (<b>${esc(o.emailDrukarni)}</b>)` : ''}.
+        ${m ? (m.ok ? ` Ostatni mail wysłany ${new Date(m.kiedy).toLocaleString('pl-PL')}.` : ` <span style="color:var(--red)">Ostatni mail nie wyszedł: ${esc(m.blad||'')}</span>`) : ''}</div>
     </div>`;
+}
+async function odpowiedzDrukarni(decyzja){
+  const o = orders.find(x=>x.id===plikiZid); if(!o) return;
+  const tekst = (document.getElementById('plOdp')?.value || '').trim();
+  if(decyzja==='poprawki' && !tekst){ alert('Napisz, co drukarnia ma poprawić.'); return; }
+  if(!decyzja && !tekst){ alert('Napisz wiadomość.'); return; }
+  if(decyzja==='akceptuje' && !confirm('Zaakceptować proof? Drukarnia dostanie maila, że może drukować.')) return;
+  try{
+    const d = await plikiFetch('/admin/odpowiedz', { zid:o.id, tekst, decyzja, drukarnia:o.emailDrukarni||'' });
+    rysujPliki(d); odswiezStanPlikow();
+    alertLekki(d.mailOdpowiedz && d.mailOdpowiedz.ok ? 'Wysłano do drukarni' : 'Zapisano, ale mail nie wyszedł');
+    if(d.mailOdpowiedz && !d.mailOdpowiedz.ok) alert('Zapisano w zleceniu, ale mail do drukarni nie wyszedł:\n' + (d.mailOdpowiedz.blad||''));
+  }catch(e){ alert('Nie udało się wysłać: ' + e.message); }
 }
 function infoMailaDrukarni(o, d){
   const m = d.mailDrukarni;
