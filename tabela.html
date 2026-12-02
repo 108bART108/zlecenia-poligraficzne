@@ -258,6 +258,13 @@
   .modal-actions{display:flex;justify-content:space-between;align-items:center;margin-top:22px;}
   .btn-ghost{background:transparent;color:var(--ink-soft);padding:10px 14px;font-size:13px;}
   .btn-ghost:hover{color:var(--red);}
+  /* --- pliki do druku --- */
+  .pl-link{display:flex;gap:6px;margin:6px 0 4px}.pl-link input{font-family:var(--font-mono);font-size:12px}
+  .pl-tab{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0}.pl-tab td{padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
+  .pl-nowy{background:#fff4d6;font-family:var(--font-mono);font-size:10px;padding:1px 5px;border-radius:3px;margin-left:6px}
+  .pl-box{border:1px solid var(--line);background:#fff;border-radius:4px;padding:12px 14px;margin:12px 0}
+  .pl-info{font-size:12px;color:var(--ink-soft)}.pl-ok{color:#2e6b2e}
+  .icon-btn.pl-ma{background:#fff4d6}
   .btn-cancel{background:transparent;color:var(--ink-soft);padding:10px 16px;font-size:14px;border:1px solid var(--line);border-radius:3px;margin-right:8px;}
 
   footer{text-align:center;margin-top:50px;font-size:11px;color:var(--ink-soft);font-family:var(--font-mono);}
@@ -391,6 +398,14 @@
   <div id="list"></div>
 
   <footer>Dane są zapisywane w Twojej prywatnej bazie w chmurze i synchronizują się między telefonem a komputerem. Dostęp do nich ma tylko zalogowane konto.</footer>
+</div>
+
+<div class="overlay" id="plikiOverlay" onclick="if(event.target===this)zamknijPliki()">
+  <div class="modal">
+    <h2 id="plikiTytul">Pliki do druku</h2>
+    <div id="plikiTresc">Ładowanie…</div>
+    <div class="modal-actions"><span></span><button type="button" class="btn-ghost" onclick="zamknijPliki()">Zamknij</button></div>
+  </div>
 </div>
 
 <div class="overlay" id="overlay">
@@ -628,6 +643,7 @@ auth.onAuthStateChanged(function(user){
     stateDocRef = db.collection('users').doc(user.uid).collection('app').doc('state');
     showApp();
     setSyncStatus('Synchronizowanie…');
+    odswiezStanPlikow();
     unsubscribeSledzenie = db.collection('users').doc(user.uid).collection('app').doc('sledzenie').onSnapshot(function(s){
       sledzenie = ((s.data() || {}).przesylki) || {};
       render();
@@ -859,6 +875,12 @@ function buildReminders(){
         }
       }
     }
+    // klient wgrał pliki, które czekają na sprawdzenie
+    const sp = plikiStan[o.id];
+    if(sp && sp.nowe > 0 && !o.zamkniete){
+      items.push({id:`pliki-${o.id}-${sp.pliki}`, level:'red', tag:'Pliki', actionPliki:o.id,
+        text:`Klient wgrał ${sp.nowe === 1 ? 'nowy plik' : sp.nowe + ' nowe pliki'} — sprawdź i przekaż drukarni — <b>${esc(o.tytul)}</b> (${esc(o.klient)})`});
+    }
     // termin płatności
     const dT = daysDiff(o.terminPlatnosci);
     if(o.terminPlatnosci && !o.zaplacona && !isPrepaid(o)){
@@ -889,6 +911,7 @@ function buildReminders(){
       <span class="tag">${i.tag}</span>
       <span>${i.text}</span>
       ${i.actionUrl ? `<a class="reminder-action" href="${esc(i.actionUrl)}">${esc(i.actionLabel||'Otwórz')}</a>` : ''}
+      ${i.actionPliki ? `<a class="reminder-action" href="#" onclick="otworzPliki('${i.actionPliki}');return false;">Sprawdź pliki</a>` : ''}
       <button type="button" class="reminder-close" title="Zamknij to powiadomienie (do jutra)" onclick="dismissReminder('${i.id}')">✕</button>
     </div>`).join('');
 }
@@ -906,6 +929,148 @@ function trackBadge(o){
   const m = (w.maile||[]).length ? ' ✉' : '';
   return `<span class="badge" title="${esc(tip)}${m ? ' · klient powiadomiony mailem' : ''}">${e[0]} <b>${e[1]}</b>${m}</span>`;
 }
+// ====== PLIKI DO DRUKU (Cloudflare R2, Worker „ibprojekt-pliki”) ======
+const PLIKI_API = 'https://ibprojekt-pliki.bartosz-zaj.workers.dev';
+let plikiStan = {};          // zid -> {pliki, nowe, zatwierdzono, waznyDo}
+let plikiTimer = null;
+async function plikiFetch(sciezka, dane){
+  const t = await auth.currentUser.getIdToken();
+  const r = await fetch(PLIKI_API + sciezka, {
+    method: dane ? 'POST' : 'GET',
+    headers: Object.assign({ Authorization: 'Bearer ' + t }, dane ? { 'Content-Type': 'application/json' } : {}),
+    body: dane ? JSON.stringify(dane) : undefined,
+  });
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.blad || ('Błąd ' + r.status));
+  return j;
+}
+async function odswiezStanPlikow(){
+  clearTimeout(plikiTimer);
+  try{
+    if(auth.currentUser){
+      plikiStan = await plikiFetch('/admin/stan');
+      // klient wgrał pliki -> status „otrzymane” (tylko gdy zlecenie wciąż czeka na pliki)
+      let zmiana = false;
+      orders.forEach(o=>{ const sp = plikiStan[o.id]; if(sp && sp.nowe > 0 && (o.statusPlikow||'oczekujące') === 'oczekujące'){ o.statusPlikow = 'otrzymane'; zmiana = true; } });
+      if(zmiana) save();
+      render();
+    }
+  }
+  catch(e){ console.warn('Pliki do druku:', e.message); }
+  plikiTimer = setTimeout(odswiezStanPlikow, 120000);
+}
+function przyciskPlikow(o){
+  const sp = plikiStan[o.id];
+  const tytul = !sp ? 'Pliki do druku: utwórz link dla klienta'
+    : sp.nowe ? `Nowe pliki od klienta (${sp.nowe}) — sprawdź` : (sp.zatwierdzono ? `Pliki przekazane drukarni (${sp.pliki})` : `Pliki do druku (${sp.pliki})`);
+  return `<button class="icon-btn${sp && sp.nowe ? ' pl-ma' : ''}" title="${esc(tytul)}" onclick="otworzPliki('${o.id}')">📁</button>`;
+}
+let plikiZid = null;
+function zamknijPliki(){ document.getElementById('plikiOverlay').classList.remove('open'); plikiZid = null; }
+async function otworzPliki(zid){
+  plikiZid = zid;
+  const o = orders.find(x=>x.id===zid);
+  document.getElementById('plikiTytul').textContent = 'Pliki do druku — ' + (o ? o.tytul : '');
+  document.getElementById('plikiTresc').innerHTML = 'Ładowanie…';
+  document.getElementById('plikiOverlay').classList.add('open');
+  try{ rysujPliki(await plikiFetch('/admin/pliki?zid=' + encodeURIComponent(zid))); }
+  catch(e){ document.getElementById('plikiTresc').innerHTML = `<p class="pl-info">Nie udało się połączyć z serwerem plików: ${esc(e.message)}</p>`; }
+}
+function mb(b){ return (b/1048576).toFixed(1).replace('.',',') + ' MB'; }
+function mailLinkKlient(o, link){
+  const temat = `Pliki do druku — ${o.tytul}`;
+  const tresc = `Dzień dobry,\n\nponiżej link do bezpiecznego przesłania plików do druku dla zamówienia „${o.tytul}”:\n${link}\n\nLink jest ważny 14 dni. Można wgrać kilka plików, także duże (kilka GB). Instrukcja przygotowania plików: https://ibprojekt.eu\n\nPozdrawiam\nBartosz Zając\nIB Projekt Printing\ntel. 792 331 442`;
+  return `mailto:${encodeURIComponent(o.emailKlienta||'')}?subject=${encodeURIComponent(temat)}&body=${encodeURIComponent(tresc)}`;
+}
+function mailLinkDrukarnia(o, link){
+  const temat = `Pliki do druku — ${o.tytul}`;
+  const tresc = `Dzień dobry,\n\npliki do druku dla zlecenia „${o.tytul}” są gotowe do pobrania:\n${link}\n\nLink jest ważny 30 dni. Proszę o potwierdzenie odbioru i terminu wysyłki.\n\nPozdrawiam\nBartosz Zając\nIB Projekt Printing\ntel. 792 331 442`;
+  return `mailto:${encodeURIComponent(o.emailDrukarni||'')}?subject=${encodeURIComponent(temat)}&body=${encodeURIComponent(tresc)}`;
+}
+function rysujPliki(d){
+  const o = orders.find(x=>x.id===plikiZid) || {};
+  const box = document.getElementById('plikiTresc');
+  if(!d.linkKlienta){
+    box.innerHTML = `<p>To zlecenie nie ma jeszcze linku do wgrania plików.</p>
+      <button class="btn-primary" type="button" onclick="utworzLinkPlikow(false)">Utwórz link dla klienta</button>
+      <p class="pl-info">Link będzie ważny 14 dni. Klient lub jego grafik wgra pliki bez zakładania konta — dostaniesz powiadomienie na telefon.</p>`;
+    return;
+  }
+  const wygasl = d.waznyDo && Date.parse(d.waznyDo) < Date.now();
+  const nowe = d.pliki.filter(f=>f.nowy);
+  box.innerHTML = `
+    <div class="pl-box">
+      <label>Link dla klienta / grafika</label>
+      <div class="pl-link"><input readonly value="${esc(d.linkKlienta)}" onclick="this.select()"><button class="btn-primary" type="button" onclick="kopiuj('${esc(d.linkKlienta)}')">Kopiuj</button></div>
+      <div class="pl-info">${wygasl ? '<b style="color:var(--red)">Link wygasł</b>' : 'Ważny do ' + new Date(d.waznyDo).toLocaleDateString('pl-PL')} ·
+        <a href="#" onclick="utworzLinkPlikow(true);return false;">przedłuż o 14 dni</a>
+        ${o.emailKlienta ? ` · <a href="${esc(mailLinkKlient(o, d.linkKlienta))}">wyślij mailem do klienta</a>` : ''}</div>
+    </div>
+    <label>Wgrane pliki</label>
+    ${d.pliki.length ? `<table class="pl-tab">${d.pliki.map(f=>`<tr>
+        <td>${esc(f.nazwa)}${f.nowy ? '<span class="pl-nowy">NOWY</span>' : ''}<div class="pl-info">${new Date(f.wgrano).toLocaleString('pl-PL')}</div></td>
+        <td style="white-space:nowrap">${mb(f.rozmiar)}</td>
+        <td style="white-space:nowrap"><a href="${esc(f.url)}">Pobierz</a> · <a href="#" data-n="${esc(f.nazwa)}" onclick="usunPlik(this.dataset.n);return false;" style="color:var(--red)">usuń</a></td></tr>`).join('')}</table>`
+      : '<p class="pl-info">Klient nie wgrał jeszcze żadnych plików.</p>'}
+    <div class="pl-box">
+      ${d.zatwierdzono ? `<div class="pl-ok">✓ Przekazane drukarni ${esc(d.drukarnia)} — ${new Date(d.zatwierdzono).toLocaleString('pl-PL')}</div>
+          <div class="pl-link"><input readonly value="${esc(d.linkDrukarni)}" onclick="this.select()"><button class="btn-primary" type="button" onclick="kopiuj('${esc(d.linkDrukarni)}')">Kopiuj</button></div>
+          ${infoMailaDrukarni(o, d)}
+          <div class="pl-info">Drukarnia widzi pliki w panelu wycen (jeśli zlecenie przyszło z panelu) albo pod tym linkiem, bez logowania.
+            <a href="#" onclick="zatwierdzPliki(true);return false;">cofnij przekazanie</a></div>
+          ${nowe.length ? `<p><b>Klient wgrał ${nowe.length} ${nowe.length===1?'nowy plik':'nowe pliki'} po przekazaniu.</b> Drukarnia ich nie widzi, dopóki nie zatwierdzisz ponownie.</p>
+            <button class="btn-primary" type="button" onclick="zatwierdzPliki(false)">Zatwierdź nowe pliki i przekaż drukarni</button>` : ''}`
+        : d.pliki.length ? `<p>Sprawdź pliki. Po zatwierdzeniu drukarnia <b>${esc(o.drukarnia || o.emailDrukarni || '—')}</b> dostanie maila z linkiem do pobrania${o.emailDrukarni ? ` (<b>${esc(o.emailDrukarni)}</b>)` : ''} i zobaczy pliki w panelu wycen.</p>
+          ${o.emailDrukarni ? '' : '<p class="pl-info" style="color:var(--red)">Uzupełnij w zleceniu e-mail drukarni — bez niego mail nie wyjdzie, a panel nie rozpozna, której drukarni pokazać pliki.</p>'}
+          <button class="btn-primary" type="button" onclick="zatwierdzPliki(false)">✓ Zatwierdź pliki i przekaż drukarni</button>`
+        : '<p class="pl-info">Przekazanie drukarni będzie możliwe, gdy pojawią się pliki.</p>'}
+    </div>`;
+}
+function infoMailaDrukarni(o, d){
+  const m = d.mailDrukarni;
+  const recznie = o.emailDrukarni ? ` · <a href="${esc(mailLinkDrukarnia(o, d.linkDrukarni))}">napisz mail ręcznie</a>` : '';
+  if(m && m.ok) return `<div class="pl-info">✉ Mail z linkiem wysłany do <b>${esc(m.do)}</b> — ${new Date(m.kiedy).toLocaleString('pl-PL')} ·
+      <a href="#" onclick="wyslijMailDrukarni();return false;">wyślij ponownie</a></div>`;
+  if(m) return `<div class="pl-info" style="color:var(--red)"><b>Mail do drukarni nie wyszedł:</b> ${esc(m.blad||'')}<br>
+      <a href="#" onclick="wyslijMailDrukarni();return false;">spróbuj ponownie</a>${recznie}</div>`;
+  return `<div class="pl-info"><a href="#" onclick="wyslijMailDrukarni();return false;">✉ Wyślij drukarni mail z linkiem</a>${recznie}</div>`;
+}
+async function wyslijMailDrukarni(){
+  const o = orders.find(x=>x.id===plikiZid); if(!o) return;
+  if(!o.emailDrukarni){ alert('Uzupełnij w zleceniu e-mail drukarni.'); return; }
+  try{
+    const d = await plikiFetch('/admin/mail-drukarnia', { zid:o.id, drukarnia:o.emailDrukarni });
+    rysujPliki(d);
+    alertLekki(d.mailDrukarni && d.mailDrukarni.ok ? 'Mail wysłany do ' + d.mailDrukarni.do : 'Mail nie wyszedł');
+  }catch(e){ alert('Nie udało się wysłać: ' + e.message); }
+}
+function kopiuj(t){ navigator.clipboard.writeText(t).then(()=>alertLekki('Skopiowano link')).catch(()=>prompt('Skopiuj link:', t)); }
+function alertLekki(t){ setSyncStatus(t); }
+async function utworzLinkPlikow(odnow){
+  const o = orders.find(x=>x.id===plikiZid); if(!o) return;
+  try{
+    const d = await plikiFetch('/admin/link', { zid:o.id, tytul:o.tytul||'', klient:o.klient||'', zapytanieId:o.zapytanieId||'', odnow:!!odnow });
+    if(o.linkPlikow !== d.linkKlienta){ o.linkPlikow = d.linkKlienta; save(); }
+    rysujPliki(d); odswiezStanPlikow();
+  }catch(e){ alert('Nie udało się utworzyć linku: ' + e.message); }
+}
+async function zatwierdzPliki(cofnij){
+  const o = orders.find(x=>x.id===plikiZid); if(!o) return;
+  if(!cofnij && !confirm('Zatwierdzić pliki i przekazać je drukarni ' + (o.drukarnia||o.emailDrukarni||'') + '?'
+      + (o.emailDrukarni ? '\n\nDrukarnia dostanie maila z linkiem do pobrania na adres ' + o.emailDrukarni + '.' : '\n\nUwaga: zlecenie nie ma e-maila drukarni, więc mail nie wyjdzie.'))) return;
+  try{
+    const d = await plikiFetch('/admin/zatwierdz', { zid:o.id, drukarnia:o.emailDrukarni||'', cofnij:!!cofnij });
+    o.statusPlikow = cofnij ? 'otrzymane' : 'wysłane_do_drukarni';
+    save(); rysujPliki(d); odswiezStanPlikow();
+    if(!cofnij && d.mailDrukarni && !d.mailDrukarni.ok) alert('Pliki przekazane, ale mail do drukarni nie wyszedł:\n' + (d.mailDrukarni.blad||''));
+  }catch(e){ alert('Nie udało się: ' + e.message); }
+}
+async function usunPlik(nazwa){
+  if(!confirm('Usunąć plik „' + nazwa + '”? Tego nie da się cofnąć.')) return;
+  try{ rysujPliki(await plikiFetch('/admin/usun', { zid:plikiZid, nazwa })); odswiezStanPlikow(); }
+  catch(e){ alert('Nie udało się usunąć: ' + e.message); }
+}
+
 function isUrl(s){
   return /^https?:\/\//i.test((s||'').trim());
 }
@@ -1224,6 +1389,7 @@ function renderCard(o){
           Zamknięte
         </label>
         <button class="icon-btn" title="Edytuj" onclick="openModal('${o.id}')">✎</button>
+        ${przyciskPlikow(o)}
       </div>
     </div>
 
@@ -1346,6 +1512,7 @@ function renderRow(o){
     <td style="text-align:center;"><input type="checkbox" class="t-check" title="Zamknięte" ${o.zamkniete ? 'checked' : ''} onchange="toggleZamkniete('${o.id}', this.checked)"></td>
     <td><div class="t-actions">
       <button class="icon-btn" title="Edytuj" onclick="openModal('${o.id}')">✎</button>
+      ${przyciskPlikow(o)}
       ${mailIcon(mailPotwierdzenieKlient(o), '✉', 'Potwierdź zamówienie klientowi', !!o.emailKlienta)}
       ${mailIcon(mailPotwierdzenieDrukarnia(o), '🖨', 'Zleć druk drukarni', !!o.emailDrukarni)}
       ${mailIcon(mailTracking(o), '📦', 'Wyślij tracking klientowi', !!o.emailKlienta)}
