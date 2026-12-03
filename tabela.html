@@ -999,7 +999,7 @@ async function otworzPliki(zid){
 function mb(b){ return (b/1048576).toFixed(1).replace('.',',') + ' MB'; }
 function mailLinkKlient(o, link){
   const temat = `Pliki do druku — ${o.tytul}`;
-  const tresc = `Dzień dobry,\n\nponiżej link do bezpiecznego przesłania plików do druku dla zamówienia „${o.tytul}”:\n${link}\n\nLink jest ważny 14 dni. Można wgrać kilka plików, także duże (kilka GB). Instrukcja przygotowania plików: https://ibprojekt.eu\n\nPozdrawiam\nBartosz Zając\nIB Projekt Printing\ntel. 792 331 442`;
+  const tresc = `Dzień dobry,\n\nponiżej link do bezpiecznego przesłania plików do druku dla zamówienia „${o.tytul}”:\n${link}\n\nLink jest ważny 90 dni. Można wgrać kilka plików, także duże (kilka GB). Instrukcja przygotowania plików: https://ibprojekt.eu\n\nPozdrawiam\nBartosz Zając\nIB Projekt Printing\ntel. 792 331 442`;
   return `mailto:${encodeURIComponent(o.emailKlienta||'')}?subject=${encodeURIComponent(temat)}&body=${encodeURIComponent(tresc)}`;
 }
 function mailLinkDrukarnia(o, link){
@@ -1012,8 +1012,9 @@ function rysujPliki(d){
   const box = document.getElementById('plikiTresc');
   if(!d.linkKlienta){
     box.innerHTML = `<p>To zlecenie nie ma jeszcze linku do wgrania plików.</p>
-      <button class="btn-primary" type="button" onclick="utworzLinkPlikow(false)">Utwórz link dla klienta</button>
-      <p class="pl-info">Link będzie ważny 14 dni. Klient lub jego grafik wgra pliki bez zakładania konta — dostaniesz powiadomienie na telefon.</p>`;
+      ${o.emailKlienta ? `<button class="btn-primary" type="button" onclick="utworzLinkPlikow(false, true)">Utwórz link i wyślij klientowi</button> ` : ''}
+      <button class="${o.emailKlienta ? 'btn-cancel' : 'btn-primary'}" type="button" onclick="utworzLinkPlikow(false)">Utwórz link${o.emailKlienta ? ' (bez maila)' : ' dla klienta'}</button>
+      <p class="pl-info">Link będzie ważny 90 dni. Klient lub jego grafik wgra pliki bez zakładania konta — dostaniesz powiadomienie na telefon.</p>`;
     return;
   }
   const wygasl = d.waznyDo && Date.parse(d.waznyDo) < Date.now();
@@ -1023,8 +1024,9 @@ function rysujPliki(d){
       <label>Link dla klienta / grafika</label>
       <div class="pl-link"><input readonly value="${esc(d.linkKlienta)}" onclick="this.select()"><button class="btn-primary" type="button" onclick="kopiuj('${esc(d.linkKlienta)}')">Kopiuj</button></div>
       <div class="pl-info">${wygasl ? '<b style="color:var(--red)">Link wygasł</b>' : 'Ważny do ' + new Date(d.waznyDo).toLocaleDateString('pl-PL')} ·
-        <a href="#" onclick="utworzLinkPlikow(true);return false;">przedłuż o 14 dni</a>
-        ${o.emailKlienta ? ` · <a href="${esc(mailLinkKlient(o, d.linkKlienta))}">wyślij mailem do klienta</a>` : ''}</div>
+        <a href="#" onclick="utworzLinkPlikow(true);return false;">przedłuż o 90 dni</a>
+        ${o.emailKlienta ? ` · <a href="#" onclick="utworzLinkPlikow(false, true);return false;">wyślij mailem do klienta</a>` : ' · <span style="color:var(--red)">uzupełnij e-mail klienta, żeby wysłać link mailem</span>'}</div>
+      ${d.mailLink ? `<div class="pl-info">${d.mailLink.ok ? `✉ Link wysłany do <b>${esc(d.mailLink.do)}</b> — ${new Date(d.mailLink.kiedy).toLocaleString('pl-PL')}` : `<span style="color:var(--red)">Mail z linkiem nie wyszedł: ${esc(d.mailLink.blad||'')}</span> · <a href="${esc(mailLinkKlient(o, d.linkKlienta))}">napisz ręcznie</a>`}</div>` : ''}
     </div>
     <label>Wgrane pliki</label>
     ${d.pliki.length ? `<table class="pl-tab">${d.pliki.map(f=>`<tr>
@@ -1142,10 +1144,13 @@ async function wyslijMailDrukarni(){
 }
 function kopiuj(t){ navigator.clipboard.writeText(t).then(()=>alertLekki('Skopiowano link')).catch(()=>prompt('Skopiuj link:', t)); }
 function alertLekki(t){ setSyncStatus(t); }
-async function utworzLinkPlikow(odnow){
+async function utworzLinkPlikow(odnow, wyslij){
   const o = orders.find(x=>x.id===plikiZid); if(!o) return;
+  if(wyslij && !confirm('Wysłać klientowi link do wgrania plików na adres ' + o.emailKlienta + '?')) return;
   try{
-    const d = await plikiFetch('/admin/link', { zid:o.id, tytul:o.tytul||'', klient:o.klient||'', zapytanieId:o.zapytanieId||'', odnow:!!odnow });
+    const d = await plikiFetch('/admin/link', { zid:o.id, tytul:o.tytul||'', klient:o.klient||'', zapytanieId:o.zapytanieId||'', odnow:!!odnow,
+      ...(wyslij ? { wyslijDo:o.emailKlienta } : {}) });
+    if(wyslij) alertLekki(d.mailLink && d.mailLink.ok ? 'Link wysłany do klienta' : 'Mail z linkiem nie wyszedł');
     if(o.linkPlikow !== d.linkKlienta){ o.linkPlikow = d.linkKlienta; save(); }
     rysujPliki(d); odswiezStanPlikow();
   }catch(e){ alert('Nie udało się utworzyć linku: ' + e.message); }
@@ -1168,7 +1173,7 @@ async function zatwierdzPliki(cofnij){
     save(); rysujPliki(d); odswiezStanPlikow();
     if(!cofnij){
       await zdarzenieDrukarni(o, { typ:'pliki', tytul: 'Pliki do druku są gotowe do pobrania',
-        tekst: (d.pliki||[]).map(f=>f.nazwa).join(', ') + ' — pobierzesz je niżej, w sekcji „Pliki do druku, proofy i uwagi”.' });
+        tekst: (d.pliki||[]).map(f=>f.nazwa).join(', ') + ' — pobierzesz je w sekcji „Pliki do druku i proof”.' });
     }
     if(!cofnij && d.mailDrukarni && !d.mailDrukarni.ok) alert('Pliki przekazane, ale mail do drukarni nie wyszedł:\n' + (d.mailDrukarni.blad||''));
   }catch(e){ alert('Nie udało się: ' + e.message); }
