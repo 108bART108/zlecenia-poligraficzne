@@ -1027,7 +1027,7 @@ function przyciskPlikow(o){
   return `<button class="icon-btn${sp && (sp.nowe || sp.odDrukarni || sp.odKlienta) ? ' pl-ma' : ''}" title="${esc(tytul)}" onclick="otworzPliki('${o.id}')">📁</button>`;
 }
 let plikiZid = null;
-function zamknijPliki(){ document.getElementById('plikiOverlay').classList.remove('open'); plikiZid = null; zipEdit = null; }
+function zamknijPliki(){ document.getElementById('plikiOverlay').classList.remove('open'); plikiZid = null; arcZamknij(); zipEdit = null; }
 async function otworzPliki(zid){
   plikiZid = zid;
   const o = orders.find(x=>x.id===zid);
@@ -1077,7 +1077,7 @@ function rysujPliki(d){
     ${d.pliki.length ? `<table class="pl-tab">${d.pliki.map(f=>`<tr>
         <td>${esc(f.nazwa)}${f.nowy ? '<span class="pl-nowy">NOWY</span>' : ''}<div class="pl-info">${new Date(f.wgrano).toLocaleString('pl-PL')}</div></td>
         <td style="white-space:nowrap">${mb(f.rozmiar)}</td>
-        <td style="white-space:nowrap"><a href="${esc(f.url)}">Pobierz</a>${/\.zip$/i.test(f.nazwa) ? ` · <a href="#" data-n="${esc(f.nazwa)}" onclick="otworzZip(this.dataset.n);return false;">zawartość</a>` : ''} · <a href="#" data-n="${esc(f.nazwa)}" onclick="usunPlik(this.dataset.n);return false;" style="color:var(--red)">usuń</a></td></tr>`).join('')}</table>`
+        <td style="white-space:nowrap"><a href="${esc(f.url)}">Pobierz</a>${/\.(zip|rar|7z)$/i.test(f.nazwa) ? ` · <a href="#" data-n="${esc(f.nazwa)}" onclick="otworzZip(this.dataset.n);return false;">zawartość</a>` : ''} · <a href="#" data-n="${esc(f.nazwa)}" onclick="usunPlik(this.dataset.n);return false;" style="color:var(--red)">usuń</a></td></tr>`).join('')}</table>`
       : '<p class="pl-info">Klient nie wgrał jeszcze żadnych plików.</p>'}
     <div class="pl-dodaj">
       <input type="file" id="plDodajInput" multiple style="display:none" onchange="dodajPlikiAdmin(this.files);this.value='';">
@@ -1288,6 +1288,7 @@ function nazwaZZipu(bajty){
 }
 const ZIP_SMIECI = /(^|\/)(__MACOSX\/|\.DS_Store$|Thumbs\.db$)/i;
 async function otworzZip(nazwa){
+  if(!/\.zip$/i.test(nazwa)) return otworzArchiwum(nazwa);
   const box = document.getElementById('plZip');
   const f = plikiOstatnie.find(x=>x.nazwa === nazwa);
   if(!box || !f) return;
@@ -1315,11 +1316,13 @@ function rysujZip(){
   box.innerHTML = `<div class="pl-box"><label>Zawartość: ${esc(z.nazwa)} (${z.wpisy.length} ${z.wpisy.length===1?'plik':'plików'})</label>
     <div class="pl-zip">${z.wpisy.map((w,i)=>`<label class="pl-zip-row"><input type="checkbox" class="plZipCb" value="${i}"><span>${esc(w.nazwa)}</span><small>${w.rozmiar ? mb(w.rozmiar) : ''}</small></label>`).join('')}</div>
     <div class="przyciski" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-      <button class="btn-primary" type="button" onclick="zipUsunZaznaczone()">Usuń zaznaczone z ZIP-a</button>
-      <button class="btn-cancel" type="button" onclick="zipRozpakuj()">Rozpakuj wszystko do osobnych plików</button>
+      ${z.typ === 'rar' ? `<button class="btn-primary" type="button" onclick="arcDoZip()">Usuń zaznaczone i zapisz jako ZIP</button>
+      <button class="btn-cancel" type="button" onclick="arcRozpakuj()">Rozpakuj bez zaznaczonych do osobnych plików</button>`
+      : `<button class="btn-primary" type="button" onclick="zipUsunZaznaczone()">Usuń zaznaczone z ZIP-a</button>
+      <button class="btn-cancel" type="button" onclick="zipRozpakuj()">Rozpakuj wszystko do osobnych plików</button>`}
       <button class="btn-ghost" type="button" onclick="zipEdit=null;document.getElementById('plZip').innerHTML=''">Zamknij</button>
     </div>
-    <div class="pl-info" style="margin-top:6px">Zaznacz pliki, które mają zniknąć z archiwum. ZIP zostanie zapisany pod tą samą nazwą, a poprzedniej wersji nie da się przywrócić.</div></div>`;
+    <div class="pl-info" style="margin-top:6px">Zaznacz pliki, które mają zniknąć z archiwum. ${z.typ === 'rar' ? 'Archiwum RAR zostanie zastąpione (ZIP-em albo osobnymi plikami) — poprzedniej wersji nie da się przywrócić.' : 'ZIP zostanie zapisany pod tą samą nazwą, a poprzedniej wersji nie da się przywrócić.'}</div></div>`;
 }
 async function zipUsunZaznaczone(){
   const z = zipEdit, zid = plikiZid;
@@ -1353,6 +1356,91 @@ async function zipRozpakuj(){
     }
     await plikiFetch('/admin/usun', { zid, nazwa: z.nazwa });
     zipEdit = null;
+    await odswiezOknoPlikow(zid);
+  }catch(e){ plBlad(e); }
+}
+
+// ----- RAR / 7z: odczyt przez libarchive (folder libarchive/ obok tabela.html) -----
+let arcLib = null;
+async function arcZaladuj(){
+  if(!arcLib){
+    const mod = await import('./libarchive/libarchive.js');
+    mod.Archive.init({ workerUrl: new URL('./libarchive/worker-bundle.js', location.href).href });
+    arcLib = mod.Archive;
+  }
+  return arcLib;
+}
+async function arcZamknij(){ if(zipEdit && zipEdit.reader){ try{ await zipEdit.reader.close(); }catch(e){} } }
+async function otworzArchiwum(nazwa){
+  const box = document.getElementById('plZip');
+  const f = plikiOstatnie.find(x=>x.nazwa === nazwa);
+  if(!box || !f) return;
+  if(f.rozmiar > PL_ZIP_MAX){
+    box.innerHTML = `<div class="pl-box"><b>${esc(nazwa)}</b> ma ${mb(f.rozmiar)} — to za dużo na rozpakowanie w przeglądarce (limit ${mb(PL_ZIP_MAX)}). Rozpakuj go na komputerze i wgraj pliki przyciskiem „Dodaj plik”.</div>`;
+    return;
+  }
+  await arcZamknij(); zipEdit = null;
+  box.innerHTML = '<div class="pl-box">Wczytywanie archiwum (może potrwać przy dużych plikach)…</div>';
+  try{
+    const Archive = await arcZaladuj();
+    const r = await fetch(f.url);
+    if(!r.ok) throw new Error('nie udało się pobrać pliku (' + r.status + ')');
+    const plik = new File([await r.blob()], nazwa);
+    const reader = await Archive.open(plik);
+    if(await reader.hasEncryptedData() === true){ await reader.close(); throw new Error('archiwum jest zaszyfrowane hasłem — nie da się go otworzyć'); }
+    const lista = await reader.getFilesArray();
+    const wpisy = lista.filter(e=>e.file && !ZIP_SMIECI.test((e.path||'') + e.file.name))
+      .map(e=>({ nazwa:(e.path||'') + e.file.name, rozmiar:e.file.size||0, ref:e.file }));
+    if(!wpisy.length){ await reader.close(); throw new Error('archiwum jest puste albo ma nieznany format'); }
+    zipEdit = { nazwa, typ:'rar', reader, wpisy };
+    rysujZip();
+  }catch(e){ box.innerHTML = `<div class="pl-box" style="color:var(--red)">Nie udało się otworzyć archiwum: ${esc(e.message || e)}</div>`; }
+}
+function arcZaznaczone(){
+  const z = zipEdit;
+  const skas = new Set([...document.querySelectorAll('.plZipCb:checked')].map(x=>+x.value));
+  return { skas, zostaja: z.wpisy.filter((w,i)=>!skas.has(i)) };
+}
+async function arcDoZip(){
+  const z = zipEdit, zid = plikiZid;
+  if(!z) return;
+  const { skas, zostaja } = arcZaznaczone();
+  if(!skas.size){ alert('Zaznacz pliki do usunięcia z archiwum.'); return; }
+  if(!zostaja.length){ alert('Zaznaczono wszystkie pliki — nic by nie zostało. Usuń cały plik linkiem „usuń” na liście.'); return; }
+  const nowa = z.nazwa.replace(/\.[A-Za-z0-9]+$/, '') + '.zip';
+  if(!confirm(`Z „${z.nazwa}” zostanie usunięte ${skas.size} plików:\n${[...skas].map(i=>z.wpisy[i].nazwa).join('\n')}\n\nPozostałe ${zostaja.length} trafi do „${nowa}”, a oryginalny plik RAR zostanie usunięty. Kontynuować?`)) return;
+  try{
+    const out = new JSZip();
+    for(let i = 0; i < zostaja.length; i++){
+      plPostep(`Rozpakowuję ${i+1} z ${zostaja.length}: ${esc(zostaja[i].nazwa)}`);
+      out.file(zostaja[i].nazwa, await zostaja[i].ref.extract());
+    }
+    plPostep('Pakuję do ZIP-a…');
+    const blob = await out.generateAsync({ type:'blob', compression:'STORE' });
+    await adminWgraj(blob, nowa, 'application/zip', p => plPostep('Wgrywanie ' + esc(nowa) + ' — ' + p + '%'));
+    await plikiFetch('/admin/usun', { zid, nazwa: z.nazwa });
+    await arcZamknij(); zipEdit = null;
+    await odswiezOknoPlikow(zid);
+  }catch(e){ plBlad(e); }
+}
+async function arcRozpakuj(){
+  const z = zipEdit, zid = plikiZid;
+  if(!z) return;
+  const { skas, zostaja } = arcZaznaczone();
+  if(!zostaja.length){ alert('Zaznaczono wszystkie pliki — nic by nie zostało. Usuń cały plik linkiem „usuń” na liście.'); return; }
+  if(!confirm(`Rozpakować ${zostaja.length} plików z „${z.nazwa}” do osobnych plików${skas.size ? ' (pomijam ' + skas.size + ' zaznaczone)' : ''} i usunąć archiwum?`)) return;
+  const pierwsze = new Set(zostaja.map(w=>w.nazwa.split('/')[0]));
+  const wspolny = pierwsze.size === 1 && zostaja.every(w=>w.nazwa.includes('/')) ? [...pierwsze][0] + '/' : '';
+  try{
+    for(let i = 0; i < zostaja.length; i++){
+      const w = zostaja[i];
+      const plaska = w.nazwa.slice(wspolny.length).split('/').filter(Boolean).join(' – ');
+      plPostep(`Rozpakowuję ${i+1} z ${zostaja.length}: ${esc(plaska)}`);
+      const blob = await w.ref.extract();
+      await adminWgraj(blob, plaska, '', p => plPostep(`Wgrywam ${i+1} z ${zostaja.length}: ${esc(plaska)} — ${p}%`));
+    }
+    await plikiFetch('/admin/usun', { zid, nazwa: z.nazwa });
+    await arcZamknij(); zipEdit = null;
     await odswiezOknoPlikow(zid);
   }catch(e){ plBlad(e); }
 }
