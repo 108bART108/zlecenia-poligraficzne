@@ -156,6 +156,26 @@
   .commission-bar h3{font-family:var(--font-display);font-size:14px;margin:0;color:var(--ink-soft);}
   .comm-min-btn{background:none;border:1px solid var(--line);border-radius:4px;padding:3px 10px;font-size:11px;color:var(--ink-soft);cursor:pointer;font-family:var(--font-mono);}
   .comm-min-btn:hover{background:var(--paper-2);}
+  .jdg-settings{background:#fff;border:1px solid var(--line);border-radius:4px;padding:10px 20px;margin-bottom:20px;}
+  .jdg-settings summary{cursor:pointer;font-family:var(--font-display);font-weight:700;font-size:14px;}
+  .jdg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-top:12px;}
+  .jdg-grid label,.jdg-inputs label{display:block;font-family:var(--font-mono);font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--ink-soft);}
+  .jdg-grid input,.jdg-grid select,.jdg-inputs input{display:block;width:100%;margin-top:4px;font-size:14px;padding:6px 8px;border:1px solid var(--line);border-radius:4px;background:#fff;font-family:var(--font-body);text-transform:none;letter-spacing:0;color:var(--ink);}
+  .jdg-grid label.jdg-check{display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-family:var(--font-body);font-size:13px;color:var(--ink);}
+  .jdg-grid label.jdg-check input{width:auto;margin:0;}
+  .jdg-inputs{display:flex;gap:16px;flex-wrap:wrap;margin-top:14px;}
+  .jdg-inputs label{flex:1 1 200px;}
+  .jdg-ksef{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px;}
+  .jdg-ksef button{font-size:13px;padding:6px 12px;border:1px solid var(--navy);background:var(--navy);color:#fff;border-radius:4px;cursor:pointer;}
+  .jdg-ksef button:disabled{opacity:.5;cursor:default;}
+  .jdg-ksef .st{font-size:12px;color:var(--ink-soft);}
+  .ksef-box{border-top:1px solid var(--line);margin-top:12px;padding-top:10px;}
+  .ksef-title{font-family:var(--font-display);font-weight:700;font-size:14px;margin-bottom:6px;}
+  .ksef-row{display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:13px;padding:4px 0;border-bottom:1px dotted var(--line);}
+  .ksef-row span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+  .ksef-row.ign span,.ksef-row.ign b{text-decoration:line-through;color:var(--ink-soft);}
+  .ksef-row small{color:var(--ink-soft);font-weight:400;}
+  .ksef-note{font-size:12px;color:var(--ink-soft);margin-top:6px;}
   .month-group .list-cards{display:flex;flex-direction:column;gap:14px;}
 
   /* --- cards --- */
@@ -533,6 +553,10 @@ let orders = [];
 let editingId = null;
 let contacts = { klienci:{}, drukarnie:{} };
 let lastReminderIds = [];
+const JDG_DEFAULTS = { start:'2027-01', zusMode:'auto', chorobowe:false, zusCustom:0, vatPayer:true, vatRate:23, minHealth:445.50, ksefUrl:'', ksefFrom:'', costSource:'zlecenia', revSource:'zlecenia' };
+let ksef = { invoices:{}, ignored:{}, lastSync:null };
+let ksefDocRef = null, unsubscribeKsef = null, ksefStatusText = '', ksefBusy = false, ksefAutoDone = false, jdgLoaded = false, ksefLoaded = false;
+let jdg = { settings: Object.assign({}, JDG_DEFAULTS), costs: {} };
 
 // ====== KONFIGURACJA FIREBASE ======
 // Wklej tu config ze swojego projektu Firebase (Ustawienia projektu -> Twoje aplikacje -> SDK setup and configuration)
@@ -573,9 +597,19 @@ function showLogin(msg){
 
 auth.onAuthStateChanged(function(user){
   if(unsubscribeSnapshot){ unsubscribeSnapshot(); unsubscribeSnapshot = null; }
+  if(unsubscribeKsef){ unsubscribeKsef(); unsubscribeKsef = null; }
+  ksefAutoDone = false; jdgLoaded = false; ksefLoaded = false;
   if(user){
     currentUser = user;
     stateDocRef = db.collection('users').doc(user.uid).collection('app').doc('state');
+    ksefDocRef = db.collection('users').doc(user.uid).collection('app').doc('ksef');
+    unsubscribeKsef = ksefDocRef.onSnapshot(function(snap){
+      const d = snap.data() || {};
+      ksef = { invoices: d.invoices || {}, ignored: d.ignored || {}, lastSync: d.lastSync || null };
+      ksefLoaded = true;
+      render();
+      ksefAutoSync();
+    }, function(err){ console.error(err); });
     showApp();
     setSyncStatus('Synchronizowanie…');
     unsubscribeSnapshot = stateDocRef.onSnapshot(function(snap){
@@ -584,7 +618,10 @@ auth.onAuthStateChanged(function(user){
       contacts = data.contacts || { klienci:{}, drukarnie:{} };
       if(!contacts.klienci) contacts.klienci = {};
       if(!contacts.drukarnie) contacts.drukarnie = {};
+      jdg = normalizeJdg(data.jdg);
+      jdgLoaded = true;
       render();
+      ksefAutoSync();
       renderDatalists();
       const now = new Date();
       setSyncStatus('Zsynchronizowano ' + now.toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'}));
@@ -595,6 +632,7 @@ auth.onAuthStateChanged(function(user){
   } else {
     currentUser = null;
     stateDocRef = null;
+    ksefDocRef = null;
     showLogin();
   }
 });
@@ -952,6 +990,7 @@ function shortMonth(key){
 }
 function monthStatsHTML(key){
   if(key==='brak-daty') return '';
+  if(isJdgMonth(key)) return jdgStatsHTML(key);
   const cur = monthAgg(key);
   const ks = [shiftMonth(key,-2), shiftMonth(key,-1), key];
   const aggs = ks.map(monthAgg);
@@ -972,6 +1011,326 @@ function monthStatsHTML(key){
       <div class="ms-stat"><span class="m-label">Średnia marża</span><span class="m-value">${fmtPct(sum)}</span></div>
       <div class="ms-stat"><span class="m-label">Zamówień / mies.</span><span class="m-value">${avgCount}</span></div>
     </div>
+  </div>`;
+}
+
+// ====== ROZLICZENIE JDG (od miesiąca startu działalności) ======
+const ZUS_2027 = { pref:433.47, prefChor:469.85, duzy:1904.66, duzyChor:2052.15 };
+let jdgSettingsOpen = false;
+
+function normalizeJdg(d){
+  d = d || {};
+  return { settings: Object.assign({}, JDG_DEFAULTS, d.settings || {}), costs: d.costs || {} };
+}
+function saveJdg(){
+  if(!stateDocRef) return;
+  setSyncStatus('Zapisywanie…');
+  stateDocRef.set({ jdg }, { merge: true }).catch(function(err){
+    setSyncStatus('Błąd zapisu');
+    console.error(err);
+  });
+}
+function setJdgSetting(field, value){
+  if(field==='vatPayer' || field==='chorobowe') value = !!value;
+  else if(field==='vatRate' || field==='minHealth' || field==='zusCustom') value = Number(value)||0;
+  jdg.settings[field] = value;
+  if(!jdg.settings.start) jdg.settings.start = JDG_DEFAULTS.start;
+  saveJdg();
+  render();
+}
+function setJdgCost(key, field, value){
+  if(!jdg.costs[key]) jdg.costs[key] = {};
+  jdg.costs[key][field] = value === '' ? 0 : Number(value) || 0;
+  saveJdg();
+  render();
+}
+function isJdgMonth(key){
+  return !!key && key !== 'brak-daty' && key >= (jdg.settings.start || JDG_DEFAULTS.start);
+}
+function monthIndex(key, start){
+  const [y,m] = key.split('-').map(Number), [sy,sm] = start.split('-').map(Number);
+  return (y-sy)*12 + (m-sm);
+}
+function zusSpoleczneFor(idx){
+  const s = jdg.settings;
+  if(idx < 0) return 0;
+  const chor = !!s.chorobowe;
+  const pref = chor ? ZUS_2027.prefChor : ZUS_2027.pref;
+  const duzy = chor ? ZUS_2027.duzyChor : ZUS_2027.duzy;
+  if(s.zusMode === 'custom') return Number(s.zusCustom) || 0;
+  if(s.zusMode === 'ulga') return 0;
+  if(s.zusMode === 'pref') return pref;
+  if(s.zusMode === 'duzy') return duzy;
+  if(idx < 6) return 0;      // ulga na start: pierwsze 6 miesięcy bez składek społecznych
+  if(idx < 30) return pref;  // preferencyjny ZUS: kolejne 24 miesiące
+  return duzy;
+}
+function pitScale(base){
+  base = Math.max(0, Math.round(base));
+  let t = base <= 120000 ? base*0.12 : 14400 + (base-120000)*0.32;
+  t -= 3600; // kwota zmniejszająca podatek = kwota wolna 30 000 zł x 12%
+  return Math.max(0, Math.round(t));
+}
+function jdgBase(key){
+  const s = jdg.settings;
+  const rate = (Number(s.vatRate)||0)/100;
+  let revO = 0, costO = 0, count = 0;
+  orders.forEach(o=>{
+    if(monthKeyOf(o.dataWysylki) !== key) return;
+    count++;
+    const k = numOrNull(o.cenaKlient), d = numOrNull(o.cenaDrukarnia);
+    if(k !== null) revO += k;
+    if(d !== null) costO += d;
+  });
+  const km = ksefMonth(key);
+  const useRevK = s.revSource === 'ksef', useCostK = s.costSource === 'ksef';
+  const rev = useRevK ? km.salesNet : revO;
+  const costNet = useCostK ? km.purNet : costO;
+  const costVat = useCostK ? km.purVat : costO*rate;
+  const extra = jdg.costs[key] || {};
+  const exNet = Number(extra.net) || 0, exVat = Number(extra.vat) || 0;
+  const vatOut = s.vatPayer ? (useRevK ? km.salesVat : rev*rate) : 0;
+  let costTotal, vatIn;
+  if(s.vatPayer){ costTotal = costNet + exNet; vatIn = costVat + exVat; }
+  else { costTotal = costNet + costVat + exNet + exVat; vatIn = 0; } // bez VAT: VAT w kosztach nie podlega odliczeniu
+  return { rev, costPrint: costNet, costOther: exNet, costTotal, vatOut, vatIn, count, ksef: km, revOrders: revO };
+}
+function jdgCalc(key){
+  const s = jdg.settings;
+  if(monthIndex(key, s.start) < 0) return null;
+  const y = key.slice(0,4);
+  let cumBase = 0, paid = 0;
+  for(let m=1; m<=12; m++){
+    const k = y+'-'+String(m).padStart(2,'0');
+    const idx = monthIndex(k, s.start);
+    if(idx >= 0){
+      const b = jdgBase(k), soc = zusSpoleczneFor(idx);
+      const income = b.rev - b.costTotal;
+      cumBase += income - soc;
+      const taxCum = pitScale(cumBase);
+      const pit = Math.max(0, taxCum - paid);
+      paid += pit;
+      if(k === key){
+        const health = Math.max(Number(s.minHealth)||0, round2(0.09 * Math.max(0, income - soc)));
+        const vat = b.vatOut - b.vatIn;
+        const profit = income - soc - health - pit;
+        return Object.assign({}, b, { income, soc, health, pit, vat, profit,
+          reserve: soc + health + pit + Math.max(0, vat), ytdBase: cumBase, ytdTax: taxCum });
+      }
+    }
+    if(k === key) break;
+  }
+  return null;
+}
+function jdgStatsHTML(key){
+  const cur = jdgCalc(key);
+  if(!cur) return '';
+  const ks = [-2,-1,0].map(n=>shiftMonth(key,n)).filter(k=>monthIndex(k, jdg.settings.start) >= 0);
+  const cs = ks.map(jdgCalc).filter(Boolean);
+  const n = cs.length;
+  const avg = f => cs.reduce((a,c)=>a+f(c),0)/n;
+  const range = n===1 ? 'tylko ten miesiąc (start działalności)' : shortMonth(ks[0])+' – '+shortMonth(ks[n-1])+' '+ks[n-1].slice(0,4);
+  const cnt = v => v.toLocaleString('pl-PL',{minimumFractionDigits:1,maximumFractionDigits:1});
+  return `
+  <div class="month-stats">
+    <div class="ms-row">
+      <div class="ms-title">Ten miesiąc<small>wg daty wysyłki</small></div>
+      <div class="ms-stat"><span class="m-label">Obrót netto</span><span class="m-value">${fmtMoney(round2(cur.rev))}</span></div>
+      <div class="ms-stat"><span class="m-label">Koszty</span><span class="m-value">${fmtMoney(round2(cur.costTotal))}</span></div>
+      <div class="ms-stat"><span class="m-label">Zysk na rękę</span><span class="m-value ${cur.profit>=0?'margin-pos':'margin-neg'}">${fmtMoney(round2(cur.profit))}</span></div>
+      <div class="ms-stat"><span class="m-label">Liczba zamówień</span><span class="m-value">${cur.count}</span></div>
+    </div>
+    <div class="ms-row">
+      <div class="ms-title">Średnia z ${n} ${n===1?'miesiąca':'miesięcy'}<small>${range}</small></div>
+      <div class="ms-stat"><span class="m-label">Obrót netto / mies.</span><span class="m-value">${fmtMoney(round2(avg(c=>c.rev)))}</span></div>
+      <div class="ms-stat"><span class="m-label">Koszty / mies.</span><span class="m-value">${fmtMoney(round2(avg(c=>c.costTotal)))}</span></div>
+      <div class="ms-stat"><span class="m-label">Zysk na rękę / mies.</span><span class="m-value">${fmtMoney(round2(avg(c=>c.profit)))}</span></div>
+      <div class="ms-stat"><span class="m-label">Zamówień / mies.</span><span class="m-value">${cnt(avg(c=>c.count))}</span></div>
+    </div>
+  </div>`;
+}
+function jdgPanelHTML(key){
+  const sk = 'jdg_' + safeKey(key);
+  if(commissionMin){
+    return `<div class="commission minimized"><div class="commission-bar"><h3>Rozliczenie JDG</h3><button type="button" class="comm-min-btn" onclick="toggleCommissionMin()" title="Pokaż rozliczenie">Rozwiń ▾</button></div></div>`;
+  }
+  const c = jdgCalc(key);
+  if(!c) return '';
+  const s = jdg.settings;
+  const isOpen = openPanels.has(sk);
+  const extra = jdg.costs[key] || {};
+  const row = (lbl, val, cls) => `<div class="commission-row${cls?' '+cls:''}"><span class="lbl">${lbl}</span><span>${val}</span></div>`;
+  return `
+  <div class="commission">
+    <div class="commission-head" onclick="toggleCommission('${sk}')">
+      <div>
+        <h3>Rozliczenie JDG — ${monthLabel(key)}</h3>
+        <div class="commission-top">
+          <div class="stat"><span class="m-label">Zysk na rękę</span><span class="m-value">${fmtMoney(round2(c.profit))}</span></div>
+          <div class="stat"><span class="m-label">Do odłożenia (PIT + VAT + ZUS)</span><span class="m-value">${fmtMoney(round2(c.reserve))}</span></div>
+          <div class="stat"><span class="m-label">Koszty</span><span class="m-value">${fmtMoney(round2(c.costTotal))}</span></div>
+        </div>
+      </div>
+      <span style="display:flex;gap:12px;align-items:center;"><button type="button" class="comm-min-btn" onclick="event.stopPropagation();toggleCommissionMin()" title="Zwiń i ukryj kwoty">Zwiń ▴</button><span class="caret${isOpen?' open':''}" id="commissionCaret-${sk}">▶</span></span>
+    </div>
+    <div class="commission-body${isOpen?' open':''}" id="commissionBody-${sk}">
+      ${row('Przychód netto (ceny dla klientów)', fmtMoney(round2(c.rev)))}
+      ${row('Koszty — druk (ceny z drukarni)', fmtMoney(round2(c.costPrint)))}
+      ${row('Koszty — inne', fmtMoney(round2(c.costOther)))}
+      ${row('Dochód przed składkami', fmtMoney(round2(c.income)), 'total')}
+      ${row('Składki społeczne ZUS', fmtMoney(round2(c.soc)))}
+      ${row('Składka zdrowotna (9% dochodu, min. ' + fmtMoney(Number(s.minHealth)||0) + ')', fmtMoney(round2(c.health)))}
+      ${row('Zaliczka na PIT (narastająco, z kwotą wolną 30 000 zł)', fmtMoney(round2(c.pit)))}
+      ${row('Zysk na rękę (po ZUS i PIT, bez VAT)', fmtMoney(round2(c.profit)), 'total')}
+      ${s.vatPayer ? `
+      ${row('VAT należny (sprzedaż)', fmtMoney(round2(c.vatOut)))}
+      ${row('VAT naliczony (koszty)', fmtMoney(round2(c.vatIn)))}
+      ${row(c.vat>=0 ? 'VAT do zapłaty' : 'VAT do odliczenia/zwrotu', fmtMoney(round2(Math.abs(c.vat))), 'total')}` : ''}
+      ${ksefPanelBlock(key, c)}
+      <div class="jdg-inputs">
+        <label>Inne koszty tego miesiąca, netto (zł)
+          <input type="number" step="0.01" value="${extra.net ? extra.net : ''}" placeholder="0.00" onchange="setJdgCost('${key}','net',this.value)"></label>
+        ${s.vatPayer ? `<label>VAT od tych kosztów (zł)
+          <input type="number" step="0.01" value="${extra.vat ? extra.vat : ''}" placeholder="0.00" onchange="setJdgCost('${key}','vat',this.value)"></label>` : ''}
+      </div>
+      <div class="commission-note">
+        Szacunek, nie deklaracja podatkowa. Skala podatkowa 12%/32% z kwotą wolną 30 000 zł (kwota zmniejszająca 3 600 zł), liczona narastająco od początku roku; składka zdrowotna 9% dochodu (niepodlegająca odliczeniu); składki ZUS wg ustawień powyżej. Zlecenia bez ceny z drukarni liczą się do przychodu bez kosztu. Rzeczywiste kwoty potwierdź z księgowym.
+      </div>
+    </div>
+  </div>`;
+}
+function jdgSettingsHTML(){
+  const s = jdg.settings;
+  const opt = (v, t) => `<option value="${v}"${s.zusMode===v?' selected':''}>${t}</option>`;
+  return `
+  <details class="jdg-settings" ${jdgSettingsOpen?'open':''} ontoggle="jdgSettingsOpen=this.open">
+    <summary>⚙ Ustawienia rozliczenia JDG (od ${monthLabel(s.start).toLowerCase()})</summary>
+    <div class="jdg-grid">
+      <label>Pierwszy miesiąc działalności
+        <input type="month" value="${esc(s.start)}" onchange="setJdgSetting('start', this.value)"></label>
+      <label>Składki społeczne ZUS
+        <select onchange="setJdgSetting('zusMode', this.value)">
+          ${opt('auto','Automatycznie: 6 mies. ulga na start → 24 mies. preferencyjny → duży ZUS')}
+          ${opt('ulga','Ulga na start (0 zł)')}
+          ${opt('pref','Preferencyjny ZUS')}
+          ${opt('duzy','Duży ZUS')}
+          ${opt('custom','Własna kwota miesięczna')}
+        </select></label>
+      <label>Własna kwota składek społecznych (zł/mies.)
+        <input type="number" step="0.01" value="${s.zusCustom||''}" placeholder="0.00" onchange="setJdgSetting('zusCustom', this.value)"></label>
+      <label class="jdg-check"><input type="checkbox" ${s.chorobowe?'checked':''} onchange="setJdgSetting('chorobowe', this.checked)"> Dobrowolna składka chorobowa</label>
+      <label>Minimalna składka zdrowotna (zł/mies.)
+        <input type="number" step="0.01" value="${s.minHealth}" onchange="setJdgSetting('minHealth', this.value)"></label>
+      <label class="jdg-check"><input type="checkbox" ${s.vatPayer?'checked':''} onchange="setJdgSetting('vatPayer', this.checked)"> Czynny płatnik VAT</label>
+      <label>Stawka VAT (%)
+        <input type="number" step="0.01" value="${s.vatRate}" onchange="setJdgSetting('vatRate', this.value)"></label>
+      <label>Adres serwera pośredniczącego KSeF
+        <input type="url" value="${esc(s.ksefUrl||'')}" placeholder="https://….workers.dev" onchange="setJdgSetting('ksefUrl', this.value.trim())"></label>
+      <label>Pobieraj faktury od (puste = od startu)
+        <input type="date" value="${esc(s.ksefFrom||'')}" onchange="setJdgSetting('ksefFrom', this.value)"></label>
+      <label>Źródło kosztów
+        <select onchange="setJdgSetting('costSource', this.value)">
+          <option value="zlecenia"${s.costSource!=='ksef'?' selected':''}>Ceny z drukarni w zleceniach</option>
+          <option value="ksef"${s.costSource==='ksef'?' selected':''}>Faktury zakupu z KSeF</option>
+        </select></label>
+      <label>Źródło przychodu
+        <select onchange="setJdgSetting('revSource', this.value)">
+          <option value="zlecenia"${s.revSource!=='ksef'?' selected':''}>Ceny dla klienta w zleceniach</option>
+          <option value="ksef"${s.revSource==='ksef'?' selected':''}>Faktury sprzedaży z KSeF</option>
+        </select></label>
+    </div>
+    <div class="jdg-ksef">
+      <button type="button" ${ksefBusy?'disabled':''} onclick="ksefSync(true)">Pobierz faktury z KSeF</button>
+      <span class="st">${esc(ksefStatusText || (ksef.lastSync ? 'Ostatnie pobranie: ' + new Date(ksef.lastSync).toLocaleString('pl-PL') : (s.ksefUrl ? 'Jeszcze nie pobierano.' : 'Wpisz adres serwera, aby połączyć z KSeF.')))}</span>
+    </div>
+    <div class="commission-note">Kwoty ZUS na 2027: preferencyjny ${fmtMoney(ZUS_2027.pref)} (z chorobowym ${fmtMoney(ZUS_2027.prefChor)}), duży ${fmtMoney(ZUS_2027.duzy)} (z chorobowym ${fmtMoney(ZUS_2027.duzyChor)}). Zlecenia są przypisane do miesiąca wg daty wysyłki.</div>
+  </details>`;
+}
+
+// ====== KSeF: faktury pobierane przez serwer pośredniczący ======
+function setKsefStatus(t){ ksefStatusText = t; render(); }
+function plFaktur(n){ return n===1 ? 'fakturę' : ((n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20)) ? 'faktury' : 'faktur'); }
+function ksefMonth(key){
+  const r = { salesNet:0, salesVat:0, salesCount:0, purNet:0, purVat:0, purList:[], skipped:0 };
+  Object.keys(ksef.invoices).forEach(n=>{
+    const i = ksef.invoices[n];
+    if(!i || !i.issueDate || i.issueDate.slice(0,7) !== key) return;
+    if((i.currency && i.currency !== 'PLN') || i.net == null){ r.skipped++; return; }
+    if(i.kind === 'sales'){ r.salesNet += i.net; r.salesVat += i.vat || 0; r.salesCount++; }
+    else {
+      const ign = !!ksef.ignored[n];
+      r.purList.push({ n, i, ign });
+      if(!ign){ r.purNet += i.net; r.purVat += i.vat || 0; }
+    }
+  });
+  r.purList.sort((a,b)=> a.i.issueDate < b.i.issueDate ? -1 : 1);
+  return r;
+}
+function ksefToggleIgnore(n, included){
+  if(!ksefDocRef) return;
+  ksefDocRef.set({ ignored: { [n]: !included } }, { merge: true }).catch(function(err){ console.error(err); setSyncStatus('Błąd zapisu'); });
+}
+function ksefAutoSync(){
+  if(ksefAutoDone || !jdgLoaded || !ksefLoaded) return;
+  ksefAutoDone = true;
+  if(!jdg.settings.ksefUrl) return;
+  const last = ksef.lastSync ? Date.parse(ksef.lastSync) : 0;
+  if(Date.now() - last > 6*3600e3) ksefSync(false);
+}
+async function ksefSync(manual){
+  const s = jdg.settings;
+  if(ksefBusy) return;
+  if(!s.ksefUrl){ if(manual) alert('Najpierw wpisz adres serwera pośredniczącego w ustawieniach rozliczenia JDG.'); return; }
+  if(!ksefDocRef || !auth.currentUser) return;
+  ksefBusy = true;
+  setKsefStatus('Pobieranie z KSeF…');
+  try{
+    const idToken = await auth.currentUser.getIdToken();
+    let from = s.ksefFrom || (s.start + '-01');
+    if(!manual && ksef.lastSync){
+      const d = new Date(Date.parse(ksef.lastSync) - 3*86400e3).toISOString().slice(0,10);
+      if(d > from) from = d;   // automatycznie dociągamy tylko nowsze faktury
+    }
+    const res = await fetch(s.ksefUrl.replace(/\/+$/,'') + '/sync', {
+      method: 'POST',
+      headers: { 'Content-Type':'application/json', 'Authorization':'Bearer ' + idToken },
+      body: JSON.stringify({ from, dateType:'PermanentStorage' })
+    });
+    const data = await res.json().catch(()=>({}));
+    if(!res.ok) throw new Error(data.error || ('błąd ' + res.status));
+    const upd = {};
+    (data.invoices || []).forEach(i=>{ if(i.ksefNumber) upd[i.ksefNumber] = i; });
+    await ksefDocRef.set({ invoices: upd, lastSync: data.fetchedAt }, { merge: true });
+    const n = Object.keys(upd).length;
+    ksefBusy = false;
+    setKsefStatus('Pobrano ' + n + ' ' + plFaktur(n) + ' (' + new Date().toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'}) + ').' + ((data.warnings && data.warnings.length) ? ' Uwaga: ' + data.warnings.join(' ') : ''));
+  }catch(e){
+    ksefBusy = false;
+    setKsefStatus('Błąd KSeF: ' + e.message);
+    if(manual) alert('Nie udało się pobrać faktur z KSeF: ' + e.message);
+  }
+}
+function ksefPanelBlock(key, c){
+  const s = jdg.settings;
+  if(!s.ksefUrl) return '';
+  const km = c.ksef;
+  const rows = km.purList.map(p=>{
+    const i = p.i;
+    return `<label class="ksef-row${p.ign?' ign':''}"><input type="checkbox" ${p.ign?'':'checked'} onchange="ksefToggleIgnore('${esc(p.n)}', this.checked)">
+      <span>${esc(i.invoiceNumber || p.n)} · ${esc((i.seller && (i.seller.name || i.seller.nip)) || '')} · ${esc(i.issueDate)}</span>
+      <b>${fmtMoney(i.net)} <small>+ VAT ${fmtMoney(i.vat||0)}</small></b></label>`;
+  }).join('');
+  let note = '';
+  if(s.costSource !== 'ksef') note += `<div class="ksef-note">Koszty są liczone z cen drukarni w zleceniach. Żeby liczyć je z faktur zakupu z KSeF, zmień źródło kosztów w ustawieniach.</div>`;
+  if(s.revSource !== 'ksef' && km.salesCount){
+    const diff = round2(km.salesNet - c.revOrders);
+    note += `<div class="ksef-note">Sprzedaż w KSeF (netto): ${fmtMoney(round2(km.salesNet))} · w zleceniach: ${fmtMoney(round2(c.revOrders))}${Math.abs(diff)>=0.01 ? ' · różnica: <b>'+fmtMoney(diff)+'</b>' : ' · zgodne ✓'}</div>`;
+  }
+  if(km.skipped) note += `<div class="ksef-note">Pominięto ${km.skipped} ${plFaktur(km.skipped)} (waluta obca lub brak odczytanych kwot).</div>`;
+  return `<div class="ksef-box">
+    <div class="ksef-title">Faktury zakupu z KSeF (${km.purList.length})</div>
+    ${rows || '<div class="ksef-note">Brak faktur zakupu z tego miesiąca w pobranych danych.</div>'}
+    ${note}
   </div>`;
 }
 
@@ -1181,7 +1540,7 @@ function renderCard(o){
     <div class="card-meta">
       <div><span class="m-label">Cena z drukarni</span><span class="m-value">${fmtMoney(o.cenaDrukarnia)}</span></div>
       <div><span class="m-label">Cena dla klienta</span><span class="m-value">${fmtMoney(o.cenaKlient)}</span></div>
-      <div><span class="m-label">Marża</span><span class="m-value ${margin!==null ? (margin>=0?'margin-pos':'margin-neg') : ''}">${margin!==null ? fmtMoney(margin) : '—'}</span></div>
+      <div><span class="m-label">${isJdgMonth(monthKeyOf(o.dataWysylki)) ? 'Zysk brutto' : 'Marża'}</span><span class="m-value ${margin!==null ? (margin>=0?'margin-pos':'margin-neg') : ''}">${margin!==null ? fmtMoney(margin) : '—'}</span></div>
       <div><span class="m-label">Nr faktury</span><span class="m-value">${o.faktura ? esc(o.faktura) : '—'}</span></div>
       ${o.isbnIssn ? `<div><span class="m-label">ISBN/ISSN</span><span class="m-value">${esc(o.isbnIssn)}</span></div>` : ''}
       ${(o.cenaNettoZam!=='' && o.cenaNettoZam!=null) ? `<div><span class="m-label">Cena netto (zam./fakt.)</span><span class="m-value">${fmtMoney(o.cenaNettoZam)}</span></div>` : ''}
@@ -1256,7 +1615,7 @@ function render(){
     return a < b ? -1 : 1;
   });
 
-  listEl.innerHTML = keys.map(key=>{
+  listEl.innerHTML = jdgSettingsHTML() + keys.map(key=>{
     const groupOrders = groups.get(key);
     return `
     <div class="month-group">
@@ -1265,7 +1624,7 @@ function render(){
         <span class="month-count">${groupOrders.length} ${groupOrders.length===1?'zlecenie':'zleceń'}</span>
       </div>
       ${monthStatsHTML(key)}
-      ${commissionPanelHTML(key, groupOrders)}
+      ${isJdgMonth(key) ? jdgPanelHTML(key) : ((key==='brak-daty' && todayISO().slice(0,7) >= jdg.settings.start) ? '' : commissionPanelHTML(key, groupOrders))}
       <div class="list-cards">
         ${groupOrders.map(renderCard).join('')}
       </div>
