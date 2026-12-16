@@ -946,7 +946,7 @@ function buildReminders(){
     }
     if(sp && sp.odKlienta && !o.zamkniete){
       items.push({id:`kl-${o.id}-${sp.wiadomosciKlient||0}`, level:'red', tag:'Drukarnia', actionPliki:o.id,
-        text:`${sp.klientStatus === 'zaakceptowany' ? 'Klient zaakceptował proof — daj drukarni zielone światło' : 'Klient zgłosił uwagi do proofa — przekaż je drukarni'} — <b>${esc(o.tytul)}</b> (${esc(o.klient)})`});
+        text:`${sp.klientStatus === 'zaakceptowany' ? 'Klient zaakceptował proof — daj drukarni zielone światło' : sp.klientStatus === 'czesciowo' ? 'Klient zaakceptował tylko część proofów — sprawdź, które' : 'Klient zgłosił uwagi do proofa — przekaż je drukarni'} — <b>${esc(o.tytul)}</b> (${esc(o.klient)})`});
     }
     // termin płatności
     const dT = daysDiff(o.terminPlatnosci);
@@ -1181,13 +1181,14 @@ function sekcjaKlienta(o, d){
   const ostatnie = [...(d.wiadomosci||[])].reverse().find(w=>w.od!=='ib' && (w.pliki||[]).length);
   const zazn = new Set(ostatnie ? ostatnie.pliki : []);
   const odpKl = (d.wiadomosciKlient||[]).filter(w=>w.od==='klient' && a && w.kiedy > a.wyslano).at(-1);
-  const st = !a ? null : a.status === 'zaakceptowany' ? ['ok','Klient zaakceptował'] : a.status === 'poprawki' ? ['zle','Klient zgłosił uwagi'] : ['czeka','Czeka na klienta'];
+  const st = !a ? null : a.status === 'zaakceptowany' ? ['ok','Klient zaakceptował'] : a.status === 'poprawki' ? ['zle','Klient zgłosił uwagi'] : a.status === 'czesciowo' ? ['czeka','Klient zaakceptował część'] : ['czeka','Czeka na klienta'];
   return `<div class="pl-box">
     <label>Proof dla grafika / klienta ${st ? `<span class="pl-tag ${st[0]}">${st[1]}</span>` : ''}</label>
     ${a ? `<div class="pl-info">Wysłano ${new Date(a.wyslano).toLocaleString('pl-PL')} do <b>${esc(a.email)}</b>${mk && !mk.ok ? ` — <span style="color:var(--red)">mail nie wyszedł: ${esc(mk.blad||'')}</span>` : ''} · link ważny do ${new Date(a.waznyDo).toLocaleDateString('pl-PL')}</div>
       <div class="pl-link"><input readonly value="${esc(a.link)}" onclick="this.select()"><button class="btn-primary" type="button" onclick="kopiuj('${esc(a.link)}')">Kopiuj</button></div>` : ''}
     ${odpKl ? `<div class="pl-msg"><div class="pl-info"><b>Klient</b> · ${new Date(odpKl.kiedy).toLocaleString('pl-PL')}
-        ${odpKl.decyzja==='akceptuje' ? '<span class="pl-tag ok">AKCEPTACJA</span>' : '<span class="pl-tag zle">UWAGI</span>'}</div>
+        ${odpKl.decyzja==='akceptuje' ? '<span class="pl-tag ok">AKCEPTACJA</span>' : odpKl.decyzja==='czesc' ? '<span class="pl-tag czeka">CZĘŚĆ ' + odpKl.ile + '/' + odpKl.z + '</span>' : '<span class="pl-tag zle">UWAGI</span>'}</div>
+        ${odpKl.decyzja==='czesc' ? `<div class="tx">✓ Zaakceptowane: ${(odpKl.zaakceptowane||[]).map(esc).join(', ')}<br>✗ Bez akceptacji: ${(odpKl.niezaakceptowane||[]).map(esc).join(', ')}</div>` : ''}
         ${odpKl.tekst ? `<div class="tx">${esc(odpKl.tekst)}</div>` : ''}
         ${odpKl.decyzja==='poprawki' ? `<a href="#" onclick="document.getElementById('plOdp').value=${esc(JSON.stringify('Uwagi klienta do proofa:\n' + (odpKl.tekst||'')))};document.getElementById('plOdp').focus();return false;">wstaw uwagi klienta do odpowiedzi drukarni ↓</a>`
           : `<span class="pl-info">Możesz teraz kliknąć niżej „✓ Akceptuję proof” — drukarnia dostanie zielone światło.</span>`}</div>` : ''}
