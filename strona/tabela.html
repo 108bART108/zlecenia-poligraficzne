@@ -460,6 +460,10 @@
           <input type="email" id="f-emailKlienta" placeholder="np. biuro@klient.pl">
         </div>
         <div class="full">
+          <label>E-mail grafika (pliki, proofy, przypomnienia)</label>
+          <input type="email" multiple id="f-emailGrafika" placeholder="puste = ten sam co klienta; kilka adresów po przecinku">
+        </div>
+        <div class="full">
           <label>Parametry druku</label>
           <textarea id="f-parametry" placeholder="np. A5, 4+4, kreda 170g, nakład 1000 szt., folia mat"></textarea>
         </div>
@@ -1025,7 +1029,7 @@ async function syncPrzyp(){
   const zm = [];
   orders.forEach(o=>{
     if(!plikiStan[o.id]) return;
-    const z = { zid:o.id, termin:o.dataPrzekazania||'', email:o.emailKlienta||'', status:o.statusPlikow||'oczekujące', pomin:!!o.zamkniete };
+    const z = { zid:o.id, termin:o.dataPrzekazania||'', email:adresGrafika(o), status:o.statusPlikow||'oczekujące', pomin:!!o.zamkniete };
     const k = JSON.stringify(z);
     if(przypCache[o.id] !== k) zm.push([z, k]);
   });
@@ -1049,8 +1053,8 @@ function przypInfo(d){
 }
 async function przypomnij(kto){
   const o = orders.find(x=>x.id===plikiZid); if(!o) return;
-  const adres = kto === 'klient' ? o.emailKlienta : o.emailDrukarni;
-  if(!adres){ alert(kto === 'klient' ? 'Uzupełnij w zleceniu e-mail klienta.' : 'Uzupełnij w zleceniu e-mail drukarni.'); return; }
+  const adres = kto === 'klient' ? adresGrafika(o) : o.emailDrukarni;
+  if(!adres){ alert(kto === 'klient' ? 'Uzupełnij w zleceniu e-mail grafika lub klienta.' : 'Uzupełnij w zleceniu e-mail drukarni.'); return; }
   if(!confirm((kto === 'klient' ? 'Wysłać klientowi przypomnienie o plikach do druku' : 'Wysłać drukarni przypomnienie o proofie') + ' na adres ' + adres + '?')) return;
   try{
     const d = await plikiFetch('/admin/przypomnij', { zid:o.id, kto, email:adres, drukarnia:o.emailDrukarni||'', termin:o.dataPrzekazania||'' });
@@ -1058,6 +1062,8 @@ async function przypomnij(kto){
     alertLekki(d[kto === 'klient' ? 'przypKlient' : 'przypDrukarnia']?.ok ? 'Przypomnienie wysłane' : 'Mail nie wyszedł — sprawdź ustawienia poczty');
   }catch(e){ alert('Nie udało się wysłać: ' + e.message); }
 }
+// Adres(y), na które idą linki do plików, proofy i przypomnienia: grafik, a gdy nie wpisany — klient.
+function adresGrafika(o){ return (o.emailGrafika||'').trim() || (o.emailKlienta||'').trim(); }
 function przyciskPlikow(o){
   const sp = plikiStan[o.id];
   const tytul = !sp ? 'Pliki do druku: utwórz link dla klienta'
@@ -1097,8 +1103,8 @@ function rysujPliki(d){
   const box = document.getElementById('plikiTresc');
   if(!d.linkKlienta){
     box.innerHTML = `<p>To zlecenie nie ma jeszcze linku do wgrania plików.</p>
-      ${o.emailKlienta ? `<button class="btn-primary" type="button" onclick="utworzLinkPlikow(false, true)">Utwórz link i wyślij klientowi</button> ` : ''}
-      <button class="${o.emailKlienta ? 'btn-cancel' : 'btn-primary'}" type="button" onclick="utworzLinkPlikow(false)">Utwórz link${o.emailKlienta ? ' (bez maila)' : ' dla klienta'}</button>
+      ${adresGrafika(o) ? `<button class="btn-primary" type="button" onclick="utworzLinkPlikow(false, true)">Utwórz link i wyślij ${o.emailGrafika ? 'grafikowi' : 'klientowi'}</button> ` : ''}
+      <button class="${adresGrafika(o) ? 'btn-cancel' : 'btn-primary'}" type="button" onclick="utworzLinkPlikow(false)">Utwórz link${adresGrafika(o) ? ' (bez maila)' : ' dla klienta'}</button>
       <p class="pl-info">Link będzie ważny 90 dni. Klient lub jego grafik wgra pliki bez zakładania konta — dostaniesz powiadomienie na telefon.</p>`;
     return;
   }
@@ -1110,7 +1116,7 @@ function rysujPliki(d){
       <div class="pl-link"><input readonly value="${esc(d.linkKlienta)}" onclick="this.select()"><button class="btn-primary" type="button" onclick="kopiuj('${esc(d.linkKlienta)}')">Kopiuj</button></div>
       <div class="pl-info">${wygasl ? '<b style="color:var(--red)">Link wygasł</b>' : 'Ważny do ' + new Date(d.waznyDo).toLocaleDateString('pl-PL')} ·
         <a href="#" onclick="utworzLinkPlikow(true);return false;">przedłuż o 90 dni</a>
-        ${o.emailKlienta ? ` · <a href="#" onclick="utworzLinkPlikow(false, true);return false;">wyślij mailem do klienta</a>` : ' · <span style="color:var(--red)">uzupełnij e-mail klienta, żeby wysłać link mailem</span>'}</div>
+        ${adresGrafika(o) ? ` · <a href="#" onclick="utworzLinkPlikow(false, true);return false;">wyślij mailem do ${o.emailGrafika ? 'grafika' : 'klienta'}</a>` : ' · <span style="color:var(--red)">uzupełnij e-mail grafika lub klienta, żeby wysłać link mailem</span>'}</div>
       ${d.mailLink ? `<div class="pl-info">${d.mailLink.ok ? `✉ Link wysłany do <b>${esc(d.mailLink.do)}</b> — ${new Date(d.mailLink.kiedy).toLocaleString('pl-PL')}` : `<span style="color:var(--red)">Mail z linkiem nie wyszedł: ${esc(d.mailLink.blad||'')}</span> · <a href="${esc(mailLinkKlient(o, d.linkKlienta))}">napisz ręcznie</a>`}</div>` : ''}
     </div>
     <label>Wgrane pliki</label>
@@ -1173,7 +1179,7 @@ function sekcjaKlienta(o, d){
   const odpKl = (d.wiadomosciKlient||[]).filter(w=>w.od==='klient' && a && w.kiedy > a.wyslano).at(-1);
   const st = !a ? null : a.status === 'zaakceptowany' ? ['ok','Klient zaakceptował'] : a.status === 'poprawki' ? ['zle','Klient zgłosił uwagi'] : ['czeka','Czeka na klienta'];
   return `<div class="pl-box">
-    <label>Proof dla klienta ${st ? `<span class="pl-tag ${st[0]}">${st[1]}</span>` : ''}</label>
+    <label>Proof dla grafika / klienta ${st ? `<span class="pl-tag ${st[0]}">${st[1]}</span>` : ''}</label>
     ${a ? `<div class="pl-info">Wysłano ${new Date(a.wyslano).toLocaleString('pl-PL')} do <b>${esc(a.email)}</b>${mk && !mk.ok ? ` — <span style="color:var(--red)">mail nie wyszedł: ${esc(mk.blad||'')}</span>` : ''} · link ważny do ${new Date(a.waznyDo).toLocaleDateString('pl-PL')}</div>
       <div class="pl-link"><input readonly value="${esc(a.link)}" onclick="this.select()"><button class="btn-primary" type="button" onclick="kopiuj('${esc(a.link)}')">Kopiuj</button></div>` : ''}
     ${odpKl ? `<div class="pl-msg"><div class="pl-info"><b>Klient</b> · ${new Date(odpKl.kiedy).toLocaleString('pl-PL')}
@@ -1184,21 +1190,26 @@ function sekcjaKlienta(o, d){
     <div class="pl-info" style="margin-top:8px">Zaznacz proof dla klienta (dostanie go pod neutralną nazwą, bez nazwy pliku z drukarni):</div>
     ${(d.proofy||[]).map(f=>`<div style="display:flex;gap:8px;align-items:center;font-size:14px;margin:4px 0"><input type="checkbox" class="plKlPlik" id="kl-${esc(f.nazwa)}" value="${esc(f.nazwa)}" ${zazn.has(f.nazwa)?'checked':''} style="width:auto;margin:0"><span>${esc(f.nazwa)}</span> <a href="${esc(f.url)}" style="font-size:12px">podgląd</a></div>`).join('')}
     <textarea id="plKlTekst" style="width:100%;min-height:50px;margin-top:6px;font:inherit;font-size:14px;padding:8px;border:1px solid var(--line);border-radius:4px;box-sizing:border-box" placeholder="Wiadomość do klienta (opcjonalnie), np. „Proszę o akceptację do piątku”"></textarea>
-    <button class="btn-primary" type="button" style="margin-top:6px" onclick="wyslijProofKlientowi()">${a ? 'Wyślij klientowi ponownie / nowy proof' : 'Wyślij proof klientowi do akceptacji'}</button>
-    <div class="pl-info">${o.emailKlienta ? `Na adres <b>${esc(o.emailKlienta)}</b>.` : '<span style="color:var(--red)">Uzupełnij w zleceniu e-mail klienta.</span>'} Klient nie zobaczy drukarni ani tej korespondencji.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+      <button class="btn-primary" type="button" onclick="wyslijProofKlientowi()">${a ? 'Wyślij ponownie / nowy proof' : 'Wyślij proof do akceptacji'}</button>
+      <button class="btn-cancel" type="button" onclick="wyslijProofKlientowi(true)">🔗 ${a ? 'Odśwież link' : 'Utwórz link do akceptacji'} (bez maila)</button>
+    </div>
+    <div class="pl-info">${adresGrafika(o) ? `Mail pójdzie na adres <b>${esc(adresGrafika(o))}</b>${o.emailGrafika ? ' (grafik)' : ' (klient)'}.` : '<span style="color:var(--red)">Uzupełnij w zleceniu e-mail grafika lub klienta — albo użyj linku bez maila.</span>'} Odbiorca nie zobaczy drukarni ani tej korespondencji.</div>
   </div>`;
 }
-async function wyslijProofKlientowi(){
+async function wyslijProofKlientowi(bezMaila){
   const o = orders.find(x=>x.id===plikiZid); if(!o) return;
-  if(!o.emailKlienta){ alert('Uzupełnij w zleceniu e-mail klienta.'); return; }
+  const adres = adresGrafika(o);
+  if(!bezMaila && !adres){ alert('Uzupełnij w zleceniu e-mail grafika lub klienta.'); return; }
   const pliki = [...document.querySelectorAll('.plKlPlik:checked')].map(x=>x.value);
-  if(!pliki.length){ alert('Zaznacz proof dla klienta.'); return; }
-  if(!confirm('Wysłać proof (' + pliki.length + ') do akceptacji na adres ' + o.emailKlienta + '?')) return;
+  if(!pliki.length){ alert('Zaznacz proof do akceptacji.'); return; }
+  if(!bezMaila && !confirm('Wysłać proof (' + pliki.length + ') do akceptacji na adres ' + adres + '?')) return;
   try{
-    const d = await plikiFetch('/admin/proof-klient', { zid:o.id, pliki, email:o.emailKlienta, tekst:(document.getElementById('plKlTekst')?.value||'').trim() });
+    const d = await plikiFetch('/admin/proof-klient', { zid:o.id, pliki, email:adres, bezMaila:!!bezMaila, tekst:(document.getElementById('plKlTekst')?.value||'').trim() });
     rysujPliki(d); odswiezStanPlikow();
+    if(bezMaila){ alertLekki('Link do akceptacji gotowy — skopiuj go z pola „Proof dla grafika / klienta”'); return; }
     if(d.mailKlient && !d.mailKlient.ok) alert('Link utworzony, ale mail do klienta nie wyszedł:\n' + (d.mailKlient.blad||'') + '\n\nSkopiuj link i wyślij go sam.');
-    else alertLekki('Proof wysłany do klienta');
+    else alertLekki('Proof wysłany');
   }catch(e){ alert('Nie udało się: ' + e.message); }
 }
 async function odpowiedzDrukarni(decyzja){
@@ -1239,10 +1250,10 @@ function kopiuj(t){ navigator.clipboard.writeText(t).then(()=>alertLekki('Skopio
 function alertLekki(t){ setSyncStatus(t); }
 async function utworzLinkPlikow(odnow, wyslij){
   const o = orders.find(x=>x.id===plikiZid); if(!o) return;
-  if(wyslij && !confirm('Wysłać klientowi link do wgrania plików na adres ' + o.emailKlienta + '?')) return;
+  if(wyslij && !confirm('Wysłać link do wgrania plików na adres ' + adresGrafika(o) + '?')) return;
   try{
     const d = await plikiFetch('/admin/link', { zid:o.id, tytul:o.tytul||'', klient:o.klient||'', zapytanieId:o.zapytanieId||'', odnow:!!odnow,
-      ...(wyslij ? { wyslijDo:o.emailKlienta } : {}) });
+      ...(wyslij ? { wyslijDo:adresGrafika(o) } : {}) });
     if(wyslij) alertLekki(d.mailLink && d.mailLink.ok ? 'Link wysłany do klienta' : 'Mail z linkiem nie wyszedł');
     if(o.linkPlikow !== d.linkKlienta){ o.linkPlikow = d.linkKlienta; save(); }
     rysujPliki(d); odswiezStanPlikow();
@@ -2352,6 +2363,7 @@ function openModal(id){
     document.getElementById('f-tytul').value = o.tytul||'';
     document.getElementById('f-klient').value = o.klient||'';
     document.getElementById('f-emailKlienta').value = o.emailKlienta||'';
+    document.getElementById('f-emailGrafika').value = o.emailGrafika||'';
     document.getElementById('f-parametry').value = o.parametry||'';
     document.getElementById('f-isbnIssn').value = o.isbnIssn||'';
     document.getElementById('f-dataPrzekazania').value = o.dataPrzekazania||'';
@@ -2399,6 +2411,7 @@ document.getElementById('orderForm').addEventListener('submit', function(e){
     tytul: document.getElementById('f-tytul').value.trim(),
     klient: document.getElementById('f-klient').value.trim(),
     emailKlienta: document.getElementById('f-emailKlienta').value.trim(),
+    emailGrafika: document.getElementById('f-emailGrafika').value.trim(),
     parametry: document.getElementById('f-parametry').value.trim(),
     isbnIssn: document.getElementById('f-isbnIssn').value.trim(),
     dataPrzekazania: document.getElementById('f-dataPrzekazania').value,
