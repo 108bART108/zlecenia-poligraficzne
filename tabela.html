@@ -495,6 +495,10 @@
           <label>E-mail drukarni</label>
           <input type="email" id="f-emailDrukarni" placeholder="np. zamowienia@drukarnia.pl">
         </div>
+        <div class="full">
+          <label>Drugi e-mail w drukarni (np. grafik / prepress) — opcjonalnie</label>
+          <input type="email" multiple id="f-emailDrukarniDod" placeholder="dostaje te same maile co drukarnia; kilka po przecinku">
+        </div>
         <div>
           <label>Data wysyłki z drukarni</label>
           <input type="date" id="f-dataWysylki">
@@ -1057,7 +1061,7 @@ async function przypomnij(kto){
   if(!adres){ alert(kto === 'klient' ? 'Uzupełnij w zleceniu e-mail grafika lub klienta.' : 'Uzupełnij w zleceniu e-mail drukarni.'); return; }
   if(!confirm((kto === 'klient' ? 'Wysłać klientowi przypomnienie o plikach do druku' : 'Wysłać drukarni przypomnienie o proofie') + ' na adres ' + adres + '?')) return;
   try{
-    const d = await plikiFetch('/admin/przypomnij', { zid:o.id, kto, email:adres, drukarnia:o.emailDrukarni||'', termin:o.dataPrzekazania||'' });
+    const d = await plikiFetch('/admin/przypomnij', { zid:o.id, kto, email:adres, drukarnia:o.emailDrukarni||'', drukarniaDod:o.emailDrukarniDod||'', termin:o.dataPrzekazania||'' });
     rysujPliki(d);
     alertLekki(d[kto === 'klient' ? 'przypKlient' : 'przypDrukarnia']?.ok ? 'Przypomnienie wysłane' : 'Mail nie wyszedł — sprawdź ustawienia poczty');
   }catch(e){ alert('Nie udało się wysłać: ' + e.message); }
@@ -1219,7 +1223,7 @@ async function odpowiedzDrukarni(decyzja){
   if(!decyzja && !tekst){ alert('Napisz wiadomość.'); return; }
   if(decyzja==='akceptuje' && !confirm('Zaakceptować proof? Drukarnia dostanie maila, że może drukować.')) return;
   try{
-    const d = await plikiFetch('/admin/odpowiedz', { zid:o.id, tekst, decyzja, drukarnia:o.emailDrukarni||'' });
+    const d = await plikiFetch('/admin/odpowiedz', { zid:o.id, tekst, decyzja, drukarnia:o.emailDrukarni||'', drukarniaDod:o.emailDrukarniDod||'' });
     await zdarzenieDrukarni(o, decyzja==='akceptuje' ? { typ:'akceptacja', tytul:'Proof zaakceptowany — można drukować', tekst }
       : decyzja==='poprawki' ? { typ:'poprawki', tytul:'Uwagi do proofa — prosimy o poprawki', tekst }
       : { typ:'wiadomosc', tytul:'Nowa wiadomość od IB Projekt Printing', tekst });
@@ -1241,7 +1245,7 @@ async function wyslijMailDrukarni(){
   const o = orders.find(x=>x.id===plikiZid); if(!o) return;
   if(!o.emailDrukarni){ alert('Uzupełnij w zleceniu e-mail drukarni.'); return; }
   try{
-    const d = await plikiFetch('/admin/mail-drukarnia', { zid:o.id, drukarnia:o.emailDrukarni });
+    const d = await plikiFetch('/admin/mail-drukarnia', { zid:o.id, drukarnia:o.emailDrukarni, drukarniaDod:o.emailDrukarniDod||'' });
     rysujPliki(d);
     alertLekki(d.mailDrukarni && d.mailDrukarni.ok ? 'Mail wysłany do ' + d.mailDrukarni.do : 'Mail nie wyszedł');
   }catch(e){ alert('Nie udało się wysłać: ' + e.message); }
@@ -1272,7 +1276,7 @@ async function zatwierdzPliki(cofnij){
   if(!cofnij && !confirm('Zatwierdzić pliki i przekazać je drukarni ' + (o.drukarnia||o.emailDrukarni||'') + '?'
       + (o.emailDrukarni ? '\n\nDrukarnia dostanie maila z linkiem do pobrania na adres ' + o.emailDrukarni + '.' : '\n\nUwaga: zlecenie nie ma e-maila drukarni, więc mail nie wyjdzie.'))) return;
   try{
-    const d = await plikiFetch('/admin/zatwierdz', { zid:o.id, drukarnia:o.emailDrukarni||'', cofnij:!!cofnij });
+    const d = await plikiFetch('/admin/zatwierdz', { zid:o.id, drukarnia:o.emailDrukarni||'', drukarniaDod:o.emailDrukarniDod||'', cofnij:!!cofnij });
     o.statusPlikow = cofnij ? 'otrzymane' : 'wysłane_do_drukarni';
     save(); rysujPliki(d); odswiezStanPlikow();
     if(!cofnij){
@@ -2370,6 +2374,7 @@ function openModal(id){
     document.getElementById('f-statusPlikow').value = o.statusPlikow||'oczekujące';
     document.getElementById('f-drukarnia').value = o.drukarnia||'';
     document.getElementById('f-emailDrukarni').value = o.emailDrukarni||'';
+    document.getElementById('f-emailDrukarniDod').value = o.emailDrukarniDod||'';
     document.getElementById('f-dataWysylki').value = o.dataWysylki||'';
     document.getElementById('f-adresDostawy').value = o.adresDostawy||'';
     document.getElementById('f-kurier').value = o.kurier||'';
@@ -2418,6 +2423,7 @@ document.getElementById('orderForm').addEventListener('submit', function(e){
     statusPlikow: document.getElementById('f-statusPlikow').value,
     drukarnia: document.getElementById('f-drukarnia').value.trim(),
     emailDrukarni: document.getElementById('f-emailDrukarni').value.trim(),
+    emailDrukarniDod: document.getElementById('f-emailDrukarniDod').value.trim(),
     dataWysylki: document.getElementById('f-dataWysylki').value,
     adresDostawy: document.getElementById('f-adresDostawy').value.trim(),
     kurier: document.getElementById('f-kurier').value.trim(),
