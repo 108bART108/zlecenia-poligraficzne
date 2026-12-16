@@ -1192,14 +1192,14 @@ function sekcjaKlienta(o, d){
         ${odpKl.tekst ? `<div class="tx">${esc(odpKl.tekst)}</div>` : ''}
         ${odpKl.decyzja==='poprawki' ? `<a href="#" onclick="document.getElementById('plOdp').value=${esc(JSON.stringify('Uwagi klienta do proofa:\n' + (odpKl.tekst||'')))};document.getElementById('plOdp').focus();return false;">wstaw uwagi klienta do odpowiedzi drukarni ↓</a>`
           : `<span class="pl-info">Możesz teraz kliknąć niżej „✓ Akceptuję proof” — drukarnia dostanie zielone światło.</span>`}</div>` : ''}
-    <div class="pl-info" style="margin-top:8px">Zaznacz proof dla klienta (dostanie go pod neutralną nazwą, bez nazwy pliku z drukarni):</div>
+    <div class="pl-info" style="margin-top:8px">Zaznacz proof do akceptacji (odbiorca zobaczy go pod tą samą nazwą pliku, co tutaj):</div>
     ${(d.proofy||[]).map(f=>`<div style="display:flex;gap:8px;align-items:center;font-size:14px;margin:4px 0"><input type="checkbox" class="plKlPlik" id="kl-${esc(f.nazwa)}" value="${esc(f.nazwa)}" ${zazn.has(f.nazwa)?'checked':''} style="width:auto;margin:0"><span>${esc(f.nazwa)}</span> <a href="${esc(f.url)}" style="font-size:12px">podgląd</a></div>`).join('')}
     <textarea id="plKlTekst" style="width:100%;min-height:50px;margin-top:6px;font:inherit;font-size:14px;padding:8px;border:1px solid var(--line);border-radius:4px;box-sizing:border-box" placeholder="Wiadomość do klienta (opcjonalnie), np. „Proszę o akceptację do piątku”"></textarea>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
       <button class="btn-primary" type="button" onclick="wyslijProofKlientowi()">${a ? 'Wyślij ponownie / nowy proof' : 'Wyślij proof do akceptacji'}</button>
       <button class="btn-cancel" type="button" onclick="wyslijProofKlientowi(true)">🔗 ${a ? 'Odśwież link' : 'Utwórz link do akceptacji'} (bez maila)</button>
     </div>
-    <div class="pl-info">${adresGrafika(o) ? `Mail pójdzie na adres <b>${esc(adresGrafika(o))}</b>${o.emailGrafika ? ' (grafik)' : ' (klient)'}.` : '<span style="color:var(--red)">Uzupełnij w zleceniu e-mail grafika lub klienta — albo użyj linku bez maila.</span>'} Odbiorca nie zobaczy drukarni ani tej korespondencji.</div>
+    <div class="pl-info">${adresGrafika(o) ? `Mail pójdzie na adres <b>${esc(adresGrafika(o))}</b>${o.emailGrafika ? ' (grafik)' : ' (klient)'}.` : '<span style="color:var(--red)">Uzupełnij w zleceniu e-mail grafika lub klienta — albo użyj linku bez maila.</span>'} Odbiorca nie zobaczy korespondencji z drukarnią.</div>
   </div>`;
 }
 async function wyslijProofKlientowi(bezMaila){
