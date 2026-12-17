@@ -1049,21 +1049,23 @@ function przypInfo(d){
   const ile = (p) => ((p.liczba||0) + (p.reczne||0)) + '× (w tym ' + (p.reczne||0) + ' ręcznie)';
   if(d.przypKlient) w.push(`Przypomnienie dla klienta wysłane ${ile(d.przypKlient)} — ostatnie ${f(d.przypKlient.ostatnio)}, ${esc(d.przypKlient.do||'')}${d.przypKlient.ok===false?' — <span style="color:var(--red)">mail nie wyszedł</span>':''}.`);
   if(d.przypDrukarnia) w.push(`Przypomnienie o proofie dla drukarni wysłane ${ile(d.przypDrukarnia)} — ostatnie ${f(d.przypDrukarnia.ostatnio)}${d.przypDrukarnia.ok===false?' — <span style="color:var(--red)">mail nie wyszedł</span>':''}.`);
+  if(d.przypAkceptacja) w.push(`Przypomnienie o akceptacji proofu wysłane ${ile(d.przypAkceptacja)} — ostatnie ${f(d.przypAkceptacja.ostatnio)}${d.przypAkceptacja.ok===false?' — <span style="color:var(--red)">mail nie wyszedł</span>':''}.`);
   const o = orders.find(x=>x.id===plikiZid) || {};
   const przyc = [];
   if(d.linkKlienta) przyc.push(`<button class="btn-cancel" type="button" onclick="przypomnij('klient')">⏰ Przypomnij klientowi o plikach</button>`);
+  if(d.akceptacja && d.akceptacja.status === 'czeka') przyc.push(`<button class="btn-cancel" type="button" onclick="przypomnij('akceptacja')">⏰ Przypomnij o akceptacji proofu</button>`);
   if(d.zatwierdzono) przyc.push(`<button class="btn-cancel" type="button" onclick="przypomnij('drukarnia')">⏰ Przypomnij drukarni o proofie</button>`);
   return (w.length ? `<div class="pl-info">⏰ ${w.join('<br>⏰ ')}</div>` : '') + (przyc.length ? `<div class="pl-dodaj">${przyc.join('')}</div>` : '');
 }
 async function przypomnij(kto){
   const o = orders.find(x=>x.id===plikiZid); if(!o) return;
-  const adres = kto === 'klient' ? adresGrafika(o) : o.emailDrukarni;
+  const adres = kto === 'drukarnia' ? o.emailDrukarni : adresGrafika(o);
   if(!adres){ alert(kto === 'klient' ? 'Uzupełnij w zleceniu e-mail grafika lub klienta.' : 'Uzupełnij w zleceniu e-mail drukarni.'); return; }
-  if(!confirm((kto === 'klient' ? 'Wysłać klientowi przypomnienie o plikach do druku' : 'Wysłać drukarni przypomnienie o proofie') + ' na adres ' + adres + '?')) return;
+  if(!confirm((kto === 'klient' ? 'Wysłać przypomnienie o plikach do druku' : kto === 'akceptacja' ? 'Wysłać przypomnienie o akceptacji proofu' : 'Wysłać drukarni przypomnienie o proofie') + ' na adres ' + adres + '?')) return;
   try{
     const d = await plikiFetch('/admin/przypomnij', { zid:o.id, kto, email:adres, drukarnia:o.emailDrukarni||'', drukarniaDod:o.emailDrukarniDod||'', termin:o.dataPrzekazania||'' });
     rysujPliki(d);
-    alertLekki(d[kto === 'klient' ? 'przypKlient' : 'przypDrukarnia']?.ok ? 'Przypomnienie wysłane' : 'Mail nie wyszedł — sprawdź ustawienia poczty');
+    alertLekki(d[kto === 'klient' ? 'przypKlient' : kto === 'akceptacja' ? 'przypAkceptacja' : 'przypDrukarnia']?.ok ? 'Przypomnienie wysłane' : 'Mail nie wyszedł — sprawdź ustawienia poczty');
   }catch(e){ alert('Nie udało się wysłać: ' + e.message); }
 }
 // Adres(y), na które idą linki do plików, proofy i przypomnienia: grafik, a gdy nie wpisany — klient.
