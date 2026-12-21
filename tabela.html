@@ -1168,9 +1168,10 @@ function sekcjaProofow(o, d){
       : '<p class="pl-info">Drukarnia nie przysłała jeszcze proofa ani uwag. Zobaczy je i odpowie w panelu wycen albo pod swoim linkiem.</p>'}
     ${(d.proofy||[]).length ? sekcjaKlienta(o, d) : ''}
     <div class="pl-box pl-odp">
+      ${wyborZaakceptowanych(d)}
       <textarea id="plOdp" placeholder="Wiadomość do drukarni — np. uwagi do proofa albo pytanie o termin"></textarea>
       <div class="przyciski">
-        <button class="btn-primary" type="button" onclick="odpowiedzDrukarni('akceptuje')">✓ Akceptuję proof</button>
+        <button class="btn-primary" type="button" onclick="odpowiedzDrukarni('akceptuje')">✓ Akceptuję proof (zaznaczone pliki)</button>
         <button class="btn-primary" type="button" style="background:#991a15;border-color:#991a15" onclick="odpowiedzDrukarni('poprawki')">Odeślij uwagi do poprawy</button>
         <button type="button" class="btn-cancel" onclick="odpowiedzDrukarni(null)">Wyślij wiadomość</button>
       </div>
@@ -1219,15 +1220,30 @@ async function wyslijProofKlientowi(bezMaila){
     else alertLekki('Proof wysłany');
   }catch(e){ alert('Nie udało się: ' + e.message); }
 }
+// Wybór, które pliki proofu są zaakceptowane dla drukarni. Domyślnie: te, które zaznaczył klient/grafik (przy akceptacji części), inaczej wszystkie.
+function wyborZaakceptowanych(d){
+  const proofy = d.proofy || [];
+  if(proofy.length < 2) return '';
+  const odKl = [...(d.wiadomosciKlient||[])].reverse().find(w=>w.od==='klient' && (w.decyzja==='czesc' || w.decyzja==='akceptuje') && d.akceptacja && w.kiedy > d.akceptacja.wyslano);
+  const zazn = odKl && odKl.decyzja==='czesc' ? new Set(odKl.zaakceptowane||[]) : null;
+  return `<div class="pl-info" style="margin-bottom:4px"><b>Które pliki proofu akceptujesz dla drukarni?</b>${zazn ? ' <span class="pl-tag czeka">zaznaczone według wyboru klienta/grafika</span>' : ''}</div>
+    ${proofy.map(f=>`<label style="display:flex;gap:8px;align-items:center;font-size:14px;margin:3px 0;text-transform:none;font-family:var(--font-body);letter-spacing:0;color:var(--ink)"><input type="checkbox" class="plDrPlik" value="${esc(f.nazwa)}" ${!zazn || zazn.has(f.nazwa) ? 'checked' : ''} style="width:auto;margin:0"><span>${esc(f.nazwa)}</span></label>`).join('')}
+    <div class="pl-info" style="margin:4px 0 8px">Niezaznaczone pliki drukarnia dostanie jako „jeszcze niezaakceptowane”.</div>`;
+}
 async function odpowiedzDrukarni(decyzja){
   const o = orders.find(x=>x.id===plikiZid); if(!o) return;
   const tekst = (document.getElementById('plOdp')?.value || '').trim();
   if(decyzja==='poprawki' && !tekst){ alert('Napisz, co drukarnia ma poprawić.'); return; }
   if(!decyzja && !tekst){ alert('Napisz wiadomość.'); return; }
-  if(decyzja==='akceptuje' && !confirm('Zaakceptować proof? Drukarnia dostanie maila, że może drukować.')) return;
+  const boxy = [...document.querySelectorAll('.plDrPlik')];
+  const zazn = boxy.filter(x=>x.checked).map(x=>x.value), nie = boxy.filter(x=>!x.checked).map(x=>x.value);
+  if(decyzja==='akceptuje' && boxy.length && !zazn.length){ alert('Zaznacz zaakceptowane pliki proofu.'); return; }
+  const czesc = decyzja==='akceptuje' && nie.length > 0;
+  if(decyzja==='akceptuje' && !confirm(czesc ? 'Zaakceptować tylko ' + zazn.length + ' z ' + boxy.length + ' plików?\n\nDrukarnia dostanie maila z listą zaakceptowanych i niezaakceptowanych plików.' : 'Zaakceptować proof? Drukarnia dostanie maila, że może drukować.')) return;
   try{
-    const d = await plikiFetch('/admin/odpowiedz', { zid:o.id, tekst, decyzja, drukarnia:o.emailDrukarni||'', drukarniaDod:o.emailDrukarniDod||'' });
-    await zdarzenieDrukarni(o, decyzja==='akceptuje' ? { typ:'akceptacja', tytul:'Proof zaakceptowany — można drukować', tekst }
+    const d = await plikiFetch('/admin/odpowiedz', { zid:o.id, tekst, decyzja, drukarnia:o.emailDrukarni||'', drukarniaDod:o.emailDrukarniDod||'', ...(decyzja==='akceptuje' && boxy.length ? { zaakceptowane:zazn } : {}) });
+    const tekstPanel = czesc ? 'ZAAKCEPTOWANE: ' + zazn.join(', ') + '\nNIEZAAKCEPTOWANE: ' + nie.join(', ') + (tekst ? '\n\n' + tekst : '') : tekst;
+    await zdarzenieDrukarni(o, decyzja==='akceptuje' ? { typ:'akceptacja', tytul: czesc ? 'Proof zaakceptowany CZĘŚCIOWO — drukować tylko wskazane pliki' : 'Proof zaakceptowany — można drukować', tekst: tekstPanel }
       : decyzja==='poprawki' ? { typ:'poprawki', tytul:'Uwagi do proofa — prosimy o poprawki', tekst }
       : { typ:'wiadomosc', tytul:'Nowa wiadomość od IB Projekt Printing', tekst });
     rysujPliki(d); odswiezStanPlikow();
