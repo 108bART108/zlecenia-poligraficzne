@@ -226,7 +226,14 @@ def bez_api(nazwa):
     return lambda nr: (None, f"{nazwa}: śledzenie wymaga klucza Ship24 (sekret SHIP24_API_KEY)")
 
 
-PRZEWOZNICY = {"inpost": inpost, "dhl": dhl,
+def dhl_lub_ship24(nr):
+    """DHL: własny klucz, a gdy go nie ma — Ship24."""
+    if not os.environ.get("DHL_API_KEY") and os.environ.get("SHIP24_API_KEY"):
+        return ship24(nr)
+    return dhl(nr)
+
+
+PRZEWOZNICY = {"inpost": inpost, "dhl": dhl_lub_ship24,
                "dpd": przez_ship24_lub(dpd), "gls": przez_ship24_lub(gls),
                "poczta": przez_ship24_lub(bez_api("Poczta Polska")),
                "ups": przez_ship24_lub(bez_api("UPS")), "fedex": przez_ship24_lub(bez_api("FedEx"))}
