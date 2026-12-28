@@ -1448,7 +1448,7 @@ Oczekiwany termin wysyłki: ${fmtDate(o.dataWysylki)}
 Termin płatności: ${o.terminPlatnosciDniDrukarnia ? o.terminPlatnosciDniDrukarnia+' dni roboczych' : '—'}
 
 Proszę o potwierdzenie przyjęcia zlecenia i przewidywanej daty wysyłki.
-
+${o.linkWysylki ? `\nW dniu wysyłki proszę wpisać firmę kurierską i numer listu przewozowego tutaj (bez logowania):\n${o.linkWysylki}\n` : ''}
 Pozdrawiam`;
   return mailtoUrl(o.emailDrukarni, subject, body);
 }
@@ -1727,6 +1727,7 @@ document.getElementById('orderForm').addEventListener('submit', function(e){
   const idx = orders.findIndex(o=>o.id===id);
   if(idx>=0){
     data.createdAt = orders[idx].createdAt;
+    if(orders[idx].linkWysylki) data.linkWysylki = orders[idx].linkWysylki;
     orders[idx] = data;
   } else {
     orders.push(data);
@@ -1749,6 +1750,7 @@ function duplicateCurrent(){
   if(!original) return;
 
   const copy = Object.assign({}, original);
+  delete copy.linkWysylki;
   copy.id = 'o_'+Date.now();
   copy.tytul = original.tytul + ' (kopia)';
   copy.createdAt = Date.now();

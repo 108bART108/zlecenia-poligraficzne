@@ -531,7 +531,7 @@
 
         <div class="full check-row">
           <input type="checkbox" id="f-mailKlientWysylka" checked>
-          <label for="f-mailKlientWysylka">Informuj klienta mailem o wysyłce (nadana / w doręczeniu / doręczona — bez numeru listu)</label>
+          <label for="f-mailKlientWysylka">Informuj klienta mailem o wysyłce (nadana / w doręczeniu / doręczona — z firmą kurierską i numerem listu)</label>
         </div>
 
         <div>
@@ -1032,15 +1032,20 @@ const przypCache = {};
 async function syncPrzyp(){
   const zm = [];
   orders.forEach(o=>{
-    if(!plikiStan[o.id]) return;
-    const z = { zid:o.id, termin:o.dataPrzekazania||'', email:adresGrafika(o), status:o.statusPlikow||'oczekujące', pomin:!!o.zamkniete };
+    if(!plikiStan[o.id] && !(o.emailDrukarni && !o.zamkniete)) return;
+    const z = { zid:o.id, termin:o.dataPrzekazania||'', email:adresGrafika(o), status:o.statusPlikow||'oczekujące', pomin:!!o.zamkniete,
+      tytul:o.tytul||'', drukarnia:o.emailDrukarni||'', drukarniaDod:o.emailDrukarniDod||'', dataWysylki:o.dataWysylki||'', maList:!!(o.listPrzewozowy||'').trim() };
     const k = JSON.stringify(z);
     if(przypCache[o.id] !== k) zm.push([z, k]);
   });
   for(let i = 0; i < zm.length; i += 10){
     const paczka = zm.slice(i, i + 10);
-    await plikiFetch('/admin/przyp-dane', { zlecenia: paczka.map(x=>x[0]) });
+    const odp = await plikiFetch('/admin/przyp-dane', { zlecenia: paczka.map(x=>x[0]) });
     paczka.forEach(([z,k])=>{ przypCache[z.zid] = k; });
+    // link, pod którym drukarnia wpisuje firmę kurierską i nr listu (trafia do maila z zleceniem)
+    let nowyLink = false;
+    Object.entries(odp.linki||{}).forEach(([zid,l])=>{ const o = orders.find(x=>x.id===zid); if(o && o.linkWysylki !== l){ o.linkWysylki = l; nowyLink = true; } });
+    if(nowyLink){ save(); render(); }
   }
 }
 function przypInfo(d){
@@ -2093,7 +2098,7 @@ Oczekiwany termin wysyłki: ${fmtDate(o.dataWysylki)}
 Termin płatności: ${o.terminPlatnosciDniDrukarnia ? o.terminPlatnosciDniDrukarnia+' dni roboczych' : '—'}
 
 Proszę o potwierdzenie przyjęcia zlecenia i przewidywanej daty wysyłki.
-
+${o.linkWysylki ? `\nW dniu wysyłki proszę wpisać firmę kurierską i numer listu przewozowego tutaj (bez logowania):\n${o.linkWysylki}\n` : ''}
 Pozdrawiam`;
   return mailtoUrl(o.emailDrukarni, subject, body);
 }
@@ -2476,11 +2481,13 @@ document.getElementById('orderForm').addEventListener('submit', function(e){
   const idx = orders.findIndex(o=>o.id===id);
   if(idx>=0){
     data.createdAt = orders[idx].createdAt;
+    if(orders[idx].linkWysylki) data.linkWysylki = orders[idx].linkWysylki;
     orders[idx] = data;
   } else {
     orders.push(data);
   }
   save();
+  if(typeof syncPrzyp === 'function' && auth.currentUser) syncPrzyp().catch(e=>console.warn('Przypomnienia:', e.message));
 
   rememberContact(contacts.klienci, data.klient, data.emailKlienta);
   rememberContact(contacts.drukarnie, data.drukarnia, data.emailDrukarni);
@@ -2498,6 +2505,7 @@ function duplicateCurrent(){
   if(!original) return;
 
   const copy = Object.assign({}, original);
+  delete copy.linkWysylki;
   copy.id = 'o_'+Date.now();
   copy.tytul = original.tytul + ' (kopia)';
   copy.createdAt = Date.now();
