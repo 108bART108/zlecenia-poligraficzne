@@ -1782,6 +1782,7 @@ function deleteCurrent(){
   if(confirm('Na pewno usunąć to zlecenie? Tej operacji nie można cofnąć.')){
     orders = orders.filter(o=>o.id!==id);
     save();
+    if(stateDocRef) stateDocRef.set({ usuniete: firebase.firestore.FieldValue.arrayUnion(id) }, { merge: true }).catch(e=>console.warn('Usunięte zlecenia:', e.message));
     closeModal();
     render();
   }

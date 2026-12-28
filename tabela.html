@@ -705,6 +705,7 @@ auth.onAuthStateChanged(function(user){
     unsubscribeSnapshot = stateDocRef.onSnapshot(function(snap){
       const data = snap.data() || {};
       orders = data.orders || [];
+      usuniete = data.usuniete || [];
       contacts = data.contacts || { klienci:{}, drukarnie:{} };
       if(!contacts.klienci) contacts.klienci = {};
       if(!contacts.drukarnie) contacts.drukarnie = {};
@@ -1029,6 +1030,7 @@ async function odswiezStanPlikow(){
 }
 // Worker wysyła przypomnienia sam, więc musi znać terminy i statusy zleceń — przekazujemy je (tylko zmienione).
 const przypCache = {};
+let usuniete = [];         // id usuniętych zleceń — Worker przestaje wysyłać dla nich przypomnienia
 async function syncPrzyp(){
   const zm = [];
   orders.forEach(o=>{
@@ -1037,6 +1039,11 @@ async function syncPrzyp(){
       tytul:o.tytul||'', drukarnia:o.emailDrukarni||'', drukarniaDod:o.emailDrukarniDod||'', dataWysylki:o.dataWysylki||'', maList:!!(o.listPrzewozowy||'').trim() };
     const k = JSON.stringify(z);
     if(przypCache[o.id] !== k) zm.push([z, k]);
+  });
+  usuniete.filter(id=>!orders.some(o=>o.id===id)).forEach(id=>{
+    const z = { zid:id, termin:'', email:'', status:'usunięte', pomin:true };
+    const k = JSON.stringify(z);
+    if(przypCache[id] !== k) zm.push([z, k]);
   });
   for(let i = 0; i < zm.length; i += 10){
     const paczka = zm.slice(i, i + 10);
@@ -2537,6 +2544,9 @@ function deleteCurrent(){
   if(confirm('Na pewno usunąć to zlecenie? Tej operacji nie można cofnąć.')){
     orders = orders.filter(o=>o.id!==id);
     save();
+    if(stateDocRef) stateDocRef.set({ usuniete: firebase.firestore.FieldValue.arrayUnion(id) }, { merge: true }).catch(e=>console.warn('Usunięte zlecenia:', e.message));
+    if(!usuniete.includes(id)) usuniete.push(id);
+    if(auth.currentUser) syncPrzyp().catch(e=>console.warn('Przypomnienia:', e.message));
     closeModal();
     render();
   }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zlecenia-shell-v14';
+const CACHE_NAME = 'zlecenia-shell-v15';
 const SHELL_FILES = [
   './',
   './index.html',
