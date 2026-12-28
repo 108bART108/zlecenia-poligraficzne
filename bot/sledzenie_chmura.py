@@ -195,20 +195,65 @@ SHIP24_MAPA = {"in_transit": "ODEBRANA", "out_for_delivery": "W_DORECZENIU",
                "failed_attempt": "PROBLEM", "exception": "PROBLEM"}
 
 
-def ship24(nr):
+SHIP24_URL = "https://api.ship24.com/public/v1"
+SHIP24_NAZWY = {"dpd": "dpd", "gls": "gls", "dhl": "dhl", "ups": "ups", "fedex": "fedex", "poczta": "po"}
+_kurierzy_ship24 = None
+
+
+def kody_ship24(przew, naglowki):
+    """Kody polskiego kuriera w Ship24 (z listy /couriers). Bez dopasowania: pusta lista, Ship24 zgaduje sam."""
+    global _kurierzy_ship24
+    if przew not in SHIP24_NAZWY:
+        return []
+    if _kurierzy_ship24 is None:
+        try:
+            r = requests.get(f"{SHIP24_URL}/couriers", headers=naglowki, timeout=30)
+            r.raise_for_status()
+            _kurierzy_ship24 = (r.json().get("data") or {}).get("couriers") or []
+        except Exception as e:
+            print(f"  ! Ship24: lista kurierów: {type(e).__name__}")
+            _kurierzy_ship24 = []
+    kody = []
+    for k in _kurierzy_ship24:
+        kod, nazwa = (k.get("courierCode") or "").lower(), (k.get("courierName") or "").lower()
+        polski = (k.get("countryCode") or "").upper() == "PL" or kod.startswith("pl-") or "poland" in nazwa or "polska" in nazwa
+        if przew == "poczta":
+            pasuje = "poczta" in nazwa or "pocztex" in nazwa or "poland post" in nazwa or kod in ("pl-post", "pl-pocztex")
+        else:
+            pasuje = SHIP24_NAZWY[przew] in kod.split("-") or nazwa.split(" ")[0] == przew
+        if kod and polski and pasuje and not k.get("isDeprecated"):
+            kody.append(kod)
+    return kody[:3]
+
+
+def ship24(nr, przew=None):
     """Ship24 — jeden pośrednik dla wielu kurierów. Plan per-shipment: każdy numer liczy się raz,
     a ponowne zapytanie z tym samym numerem zwraca wyniki istniejącego trackera."""
     klucz = os.environ["SHIP24_API_KEY"]
-    r = requests.post("https://api.ship24.com/public/v1/trackers/track",
-                      json={"trackingNumber": nr},
-                      headers={"Authorization": f"Bearer {klucz}", "Content-Type": "application/json; charset=utf-8"},
-                      timeout=30)
+    naglowki = {"Authorization": f"Bearer {klucz}", "Content-Type": "application/json; charset=utf-8"}
+    kody = kody_ship24(przew, naglowki)
+    zapytanie = {"trackingNumber": nr}
+    if kody:
+        zapytanie.update(courierCode=kody, destinationCountryCode="PL")
+    print(f"  Ship24: {przew or '?'} → kody kuriera: {', '.join(kody) or 'brak (autowykrywanie)'}")
+    r = requests.post(f"{SHIP24_URL}/trackers/track", json=zapytanie, headers=naglowki, timeout=30)
+    if r.status_code == 400 and kody:      # odrzucone dodatkowe pola — pytamy po staremu
+        r = requests.post(f"{SHIP24_URL}/trackers/track", json={"trackingNumber": nr}, headers=naglowki, timeout=30)
     if r.status_code in (401, 403):
         return None, "Ship24: klucz API nieprawidłowy"
     if r.status_code == 402 or r.status_code == 429:
         return None, "Ship24: wyczerpany limit planu"
     r.raise_for_status()
     t = ((r.json().get("data") or {}).get("trackings") or [{}])[0]
+    tracker = t.get("tracker") or {}
+    # Tracker założony wcześniej bez kuriera: dopisujemy kod (wyniki przyjdą przy kolejnym sprawdzeniu).
+    if kody and not t.get("events") and tracker.get("trackerId") and not tracker.get("courierCode"):
+        try:
+            p = requests.patch(f"{SHIP24_URL}/trackers/{tracker['trackerId']}", json={"courierCode": kody},
+                               headers=naglowki, timeout=30)
+            print(f"  Ship24: dopisanie kuriera do trackera → {p.status_code}")
+        except Exception as e:
+            print(f"  ! Ship24: dopisanie kuriera: {type(e).__name__}")
     milestone = ((t.get("shipment") or {}).get("statusMilestone") or "pending")
     ev = t.get("events") or []
     ev = sorted(ev, key=lambda e: e.get("occurrenceDatetime") or e.get("datetime") or "", reverse=True)
@@ -218,8 +263,8 @@ def ship24(nr):
     return SHIP24_MAPA.get(milestone), opis
 
 
-def przez_ship24_lub(funkcja):
-    return lambda nr: ship24(nr) if os.environ.get("SHIP24_API_KEY") else funkcja(nr)
+def przez_ship24_lub(przew, funkcja):
+    return lambda nr: ship24(nr, przew) if os.environ.get("SHIP24_API_KEY") else funkcja(nr)
 
 
 def bez_api(nazwa):
@@ -229,14 +274,14 @@ def bez_api(nazwa):
 def dhl_lub_ship24(nr):
     """DHL: własny klucz, a gdy go nie ma — Ship24."""
     if not os.environ.get("DHL_API_KEY") and os.environ.get("SHIP24_API_KEY"):
-        return ship24(nr)
+        return ship24(nr, "dhl")
     return dhl(nr)
 
 
 PRZEWOZNICY = {"inpost": inpost, "dhl": dhl_lub_ship24,
-               "dpd": przez_ship24_lub(dpd), "gls": przez_ship24_lub(gls),
-               "poczta": przez_ship24_lub(bez_api("Poczta Polska")),
-               "ups": przez_ship24_lub(bez_api("UPS")), "fedex": przez_ship24_lub(bez_api("FedEx"))}
+               "dpd": przez_ship24_lub("dpd", dpd), "gls": przez_ship24_lub("gls", gls),
+               "poczta": przez_ship24_lub("poczta", bez_api("Poczta Polska")),
+               "ups": przez_ship24_lub("ups", bez_api("UPS")), "fedex": przez_ship24_lub("fedex", bez_api("FedEx"))}
 
 # ------------------------------------------------------------ logika etapów
 
