@@ -277,9 +277,10 @@ def zglos(o, w, zdarzenie, przew, nr, opis, wpis_txt):
     tresc = (f"{o.get('klient') or ''}\n{(przew or 'kurier').upper()} {nr or ''}\nStatus: {opis}").strip()
     link = wpis_txt if wpis_txt.lower().startswith("http") else ""
     powiadom(tytul, tresc, link)
+    mail_do_admina(o, zdarzenie, przew, nr, opis, wpis_txt)
     if zdarzenie in ETAPY and o.get("mailKlientWysylka") and (o.get("emailKlienta") or "").strip():
         if zdarzenie not in w.get("maile", []):
-            if mail_do_klienta(o, przew or "reczny", zdarzenie, opis):
+            if mail_do_klienta(o, przew or "reczny", zdarzenie, opis, nr):
                 w.setdefault("maile", []).append(zdarzenie)
 
 
@@ -335,14 +336,37 @@ def przetworz(orders, sledzenie, sprawdz=None):
 # ------------------------------------------------------------ maile do klientów
 
 NAZWY_KURIEROW = {"inpost": "InPost", "dhl": "DHL", "dpd": "DPD", "gls": "GLS", "poczta": "Poczta Polska",
-                  "ups": "UPS", "fedex": "FedEx", "reczny": "kurierska"}
+                  "ups": "UPS", "fedex": "FedEx", "reczny": None}
 PODPIS = ("Pozdrawiam serdecznie\nBartosz Zając\nIB Projekt Printing\n"
           "tel. 792 331 442 · bz@ibprojekt.eu")
 
 
-def tresc_maila(o, przew, etap, status):
+LINKI_SLEDZENIA = {
+    "inpost": "https://inpost.pl/sledzenie-przesylek?number={}",
+    "dhl": "https://www.dhl.com/pl-pl/home/tracking.html?tracking-id={}",
+    "dpd": "https://tracktrace.dpd.com.pl/parcelDetails?p1={}",
+    "gls": "https://gls-group.com/PL/pl/sledzenie-paczek?match={}",
+    "poczta": "https://emonitoring.poczta-polska.pl/?numer={}",
+    "ups": "https://www.ups.com/track?tracknum={}",
+    "fedex": "https://www.fedex.com/fedextrack/?trknbr={}",
+}
+
+
+def blok_sledzenia(o, przew, nr):
+    """Firma kurierska, numer listu i link — klient może sam śledzić przesyłkę."""
+    if not nr:
+        return ""
+    nazwa = NAZWY_KURIEROW.get(przew) if przew and przew != "reczny" else None
+    nazwa = nazwa or (o.get("kurier") or "").strip() or "kurier"
+    wiersze = [f"Firma kurierska: {nazwa}", f"Numer listu przewozowego: {nr}"]
+    if przew in LINKI_SLEDZENIA:
+        wiersze.append("Śledzenie: " + LINKI_SLEDZENIA[przew].format(nr))
+    return "\n\n" + "\n".join(wiersze)
+
+
+def tresc_maila(o, przew, etap, status, nr=None):
     t = (o.get("tytul") or "zamówienie").strip()
-    k = NAZWY_KURIEROW.get(przew, przew.upper())
+    k = NAZWY_KURIEROW.get(przew) or (o.get("kurier") or "").strip() or przew.upper()
     if etap == "ODEBRANA":
         temat = f"„{t}” — przesyłka jest w drodze"
         txt = f"Dzień dobry,\n\nuprzejmie informuję, że Państwa zamówienie „{t}” zostało przekazane firmie kurierskiej {k} i jest w drodze."
@@ -356,22 +380,42 @@ def tresc_maila(o, przew, etap, status):
         temat = f"„{t}” — przesyłka doręczona"
         txt = (f"Dzień dobry,\n\nwedług informacji {k} przesyłka z zamówieniem „{t}” została doręczona.\n"
                "Jeśli coś się nie zgadza albo paczka nie dotarła w komplecie, proszę o wiadomość — zajmę się tym od razu.")
-    return temat, txt + "\n\n" + PODPIS
+    return temat, txt + blok_sledzenia(o, przew, nr) + "\n\n" + PODPIS
 
 
-def mail_do_klienta(o, przew, etap, status):
+def mail_do_admina(o, zdarzenie, przew, nr, opis, wpis_txt):
+    """Mail do Ciebie przy każdej zmianie etapu — z numerem listu i statusem od kuriera."""
+    adres = os.environ.get("ADMIN_MAIL") or "bz@ibprojekt.eu"
+    link = wpis_txt if wpis_txt.lower().startswith("http") else ""
+    temat = f"{OPIS[zdarzenie]} — {o.get('tytul') or 'zlecenie'}"
+    tresc = (f"{OPIS[zdarzenie]}\n\nZlecenie: {o.get('tytul') or '—'}\nKlient: {o.get('klient') or '—'}\n"
+             f"Kurier: {(przew or 'ręcznie').upper()}\nNr listu: {nr or '—'}\nStatus od kuriera: {opis}\n"
+             f"Czas: {teraz()}\n")
+    if link:
+        tresc += f"Link: {link}\n"
+    if zdarzenie in ETAPY:
+        tresc += ("Mail do klienta: " + ("wysłany (bez numeru listu)" if o.get("mailKlientWysylka")
+                  and (o.get("emailKlienta") or "").strip() else "wyłączony lub brak adresu") + "\n")
+    return wyslij(adres, temat, tresc, "mail do admina")
+
+
+def mail_do_klienta(o, przew, etap, status, nr=None):
+    temat, tresc = tresc_maila(o, przew, etap, status, nr)
+    return wyslij(o["emailKlienta"], temat, tresc, "mail do klienta")
+
+
+def wyslij(adresaci, temat, tresc, nazwa):
     host = os.environ.get("SMTP_HOST")
     if not host:
-        print("  · mail do klienta pominięty: brak SMTP_HOST")
+        print(f"  · {nazwa} pominięty: brak SMTP_HOST")
         return False
     port = int(os.environ.get("SMTP_PORT") or 465)
     user, haslo = os.environ.get("SMTP_USER", ""), os.environ.get("SMTP_PASS", "")
     nadawca = os.environ.get("MAIL_FROM") or user
-    temat, tresc = tresc_maila(o, przew, etap, status)
     m = EmailMessage()
     m["Subject"] = temat
     m["From"] = formataddr(("IB Projekt Printing", nadawca))
-    m["To"] = ", ".join(a.strip() for a in re.split(r"[;,]", o["emailKlienta"]) if a.strip())
+    m["To"] = ", ".join(a.strip() for a in re.split(r"[;,]", adresaci) if a.strip())
     m["Reply-To"] = nadawca
     m.set_content(tresc)
     try:
@@ -381,10 +425,10 @@ def mail_do_klienta(o, przew, etap, status):
         else:
             with smtplib.SMTP(host, port, timeout=30) as s:
                 s.starttls(context=ssl.create_default_context()); s.login(user, haslo); s.send_message(m)
-        print("  ✉ wysłano mail do klienta")
+        print(f"  ✉ wysłano: {nazwa}")
         return True
     except Exception as e:
-        print(f"  ! mail do klienta: {type(e).__name__}")
+        print(f"  ! {nazwa}: {type(e).__name__}")
         return False
 
 # ------------------------------------------------------------ Panel wycen (drukarnie)
@@ -434,6 +478,61 @@ def synchronizuj_panel(db, panel, uid_ref):
         powiadom(f"🏭 Drukarnia podała numer listu — {o.get('tytul') or 'zlecenie'}",
                  f"{kurier} {numer}\nWpisane do tabeli zleceń — śledzenie rusza automatycznie.")
 
+# ------------------------------------------------------------ numery listów od drukarni
+
+WORKER_URL = os.environ.get("WORKER_URL") or "https://ibprojekt-pliki.bartosz-zaj.workers.dev"
+
+
+def zastosuj_wysylki(orders, indeks, przepisane):
+    """Wpisuje firmę kurierską i numer listu (podane przez drukarnię) do zleceń.
+    Zmienia orders i przepisane w miejscu; zwraca listę zleceń, które zmieniono."""
+    zmienione = []
+    for o in orders:
+        w = indeks.get(o.get("id"))
+        if not w or o.get("zamkniete"):
+            continue
+        znacznik = f'{w.get("kurier")}|{w.get("numer")}|{w.get("wersja")}'
+        if przepisane.get(o["id"]) == znacznik:
+            continue
+        o["kurier"], o["listPrzewozowy"] = w["kurier"], w["numer"]
+        przepisane[o["id"]] = znacznik
+        zmienione.append(o)
+    return zmienione
+
+
+def synchronizuj_wysylki(db, uid_ref):
+    klucz = os.environ.get("BOT_KLUCZ")
+    if not klucz:
+        return
+    from google.cloud import firestore as gfs
+    try:
+        r = requests.get(WORKER_URL.rstrip("/") + "/bot/wysylki", headers={"Authorization": f"Bearer {klucz}"}, timeout=20)
+        r.raise_for_status()
+        indeks = r.json()
+    except Exception as e:
+        print(f"  ! numery listów z Workera: {type(e).__name__}")
+        return
+    if not indeks:
+        return
+    state_ref = uid_ref.collection("app").document("state")
+    znacz_ref = uid_ref.collection("app").document("wysylki_drukarni")
+    przepisane = (znacz_ref.get().to_dict() or {}).get("przepisane", {})
+
+    @gfs.transactional
+    def wpisz(tr):
+        snap = state_ref.get(transaction=tr)
+        lst = (snap.to_dict() or {}).get("orders", [])
+        zm = zastosuj_wysylki(lst, indeks, przepisane)
+        if zm:
+            tr.set(state_ref, {"orders": lst}, merge=True)
+        return zm
+
+    for o in wpisz(db.transaction()):
+        print(f"  numer listu od drukarni przepisany do zlecenia {o['id']}")
+        powiadom(f"🏭 Drukarnia podała numer listu — {o.get('tytul') or 'zlecenie'}",
+                 f"{o.get('kurier')} {o.get('listPrzewozowy')}\nWpisane do tabeli zleceń — śledzenie rusza automatycznie.")
+    znacz_ref.set({"przepisane": przepisane})
+
 # ------------------------------------------------------------ Firestore
 
 def main():
@@ -457,6 +556,11 @@ def main():
                 synchronizuj_panel(db, panel, u)
             except Exception as e:
                 print(f"  ! panel: {type(e).__name__}: {str(e)[:120]}")
+        if u.collection("app").document("state").get().exists:
+            try:
+                synchronizuj_wysylki(db, u)
+            except Exception as e:
+                print(f"  ! numery listów: {type(e).__name__}: {str(e)[:120]}")
         state = u.collection("app").document("state").get()
         if not state.exists:
             continue
