@@ -34,3 +34,5 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           MAIL_FROM: ${{ vars.MAIL_FROM }}
+          BOT_KLUCZ: ${{ secrets.BOT_KLUCZ }}
+          WORKER_URL: ${{ vars.WORKER_URL }}
